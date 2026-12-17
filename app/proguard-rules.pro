@@ -1,0 +1,3 @@
+-keep class dev.finall.hyperkeepass.** { *; }
+-keep class app.keemobile.kotpass.** { *; }
+-keep class androidx.credentials.** { *; }

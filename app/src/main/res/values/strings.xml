@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">HyperPass</string>
+    <string name="autofill_service_label">HyperPass 自动填充</string>
+    <string name="passkey_service_label">HyperPass 通行密钥</string>
+</resources>
