@@ -18,11 +18,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,14 +31,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import com.aritxonly.teak.common.chrome.TeakChromeDefaults
 import com.aritxonly.teak.common.chrome.TeakLargeTitle
 import com.aritxonly.teak.common.chrome.TeakPageScaffold
+import com.aritxonly.teak.common.chrome.TrackTeakPageScroll
 import com.aritxonly.teak.common.chrome.rememberTeakPageScrollState
 import dev.finall.hyperkeepass.HyperKeePassApp
 import dev.finall.hyperkeepass.ui.HyperKeePassTheme
+import dev.finall.hyperkeepass.ui.components.HyperSearchInput
 import dev.finall.hyperkeepass.ui.components.SectionHeader
 import dev.finall.hyperkeepass.ui.components.VaultEntryCard
 import dev.finall.hyperkeepass.ui.screens.UnlockScreen
@@ -46,7 +50,6 @@ import dev.finall.hyperkeepass.vault.TotpEngine
 import dev.finall.hyperkeepass.vault.VaultEntry
 import dev.finall.hyperkeepass.vault.VaultState
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.basic.TextField
 
 class AutofillAuthActivity : FragmentActivity() {
 
@@ -144,6 +147,8 @@ class AutofillAuthActivity : FragmentActivity() {
                             }
                         }
                         val pageState = rememberTeakPageScrollState()
+                        val listState = rememberLazyListState()
+                        val focusManager = LocalFocusManager.current
 
                         TeakPageScaffold(
                             title = "选择要填充的账号",
@@ -151,8 +156,12 @@ class AutofillAuthActivity : FragmentActivity() {
                             showBackButton = true,
                             pageState = pageState,
                         ) {
+                            TrackTeakPageScroll(listState, pageState)
                             LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
+                                state = listState,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .imePadding(),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                                 contentPadding = PaddingValues(
                                     top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() +
@@ -170,12 +179,11 @@ class AutofillAuthActivity : FragmentActivity() {
                                 }
                                 item(key = "q") {
                                     Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                                        TextField(
-                                            value = query,
-                                            onValueChange = { query = it },
+                                        HyperSearchInput(
+                                            query = query,
+                                            onQueryChange = { query = it },
+                                            onSearch = { focusManager.clearFocus() },
                                             label = "搜索账号",
-                                            singleLine = true,
-                                            modifier = Modifier.fillMaxWidth(),
                                         )
                                     }
                                 }

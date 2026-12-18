@@ -418,13 +418,21 @@ class KotpassVaultRepository(
 
     fun findMatchingPasskeys(rpId: String, allowCredentialIds: Set<String> = emptySet()): List<VaultEntry> {
         val snap = (_state.value as? VaultState.Unlocked)?.snapshot ?: return emptyList()
-        val targetRp = rpId.lowercase().trim()
+        val targetRp = extractHost(rpId).lowercase().trim()
+        val normalizedAllowIds = allowCredentialIds
+            .map(::normalizeCredentialId)
+            .filter { it.isNotEmpty() }
+            .toSet()
         return snap.entries.filter { entry ->
             val pk = entry.passkey ?: return@filter false
-            val rpMatches = pk.relyingParty.lowercase() == targetRp ||
-                targetRp.endsWith(".${pk.relyingParty.lowercase()}") ||
-                pk.relyingParty.lowercase().endsWith(".$targetRp")
-            val idMatches = allowCredentialIds.isEmpty() || pk.credentialId in allowCredentialIds
+            val entryRp = extractHost(pk.relyingParty).lowercase().trim()
+            val rpMatches = targetRp.isNotEmpty() && (
+                entryRp == targetRp ||
+                    targetRp.endsWith(".$entryRp") ||
+                    entryRp.endsWith(".$targetRp")
+                )
+            val idMatches = normalizedAllowIds.isEmpty() ||
+                normalizeCredentialId(pk.credentialId) in normalizedAllowIds
             rpMatches && idMatches
         }
     }
@@ -706,8 +714,15 @@ class KotpassVaultRepository(
         }
 
         private fun extractHost(raw: String): String {
-            val normalized = if ("://" in raw) raw else "https://$raw"
-            return runCatching { java.net.URI(normalized).host.orEmpty() }.getOrDefault(raw)
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return ""
+            val normalized = if ("://" in trimmed) trimmed else "https://$trimmed"
+            return runCatching { java.net.URI(normalized).host.orEmpty() }
+                .getOrDefault("")
+                .ifBlank { trimmed.substringBefore('/').substringBefore(':') }
         }
+
+        internal fun normalizeCredentialId(id: String): String =
+            id.trim().replace('+', '-').replace('/', '_').trimEnd('=')
     }
 }

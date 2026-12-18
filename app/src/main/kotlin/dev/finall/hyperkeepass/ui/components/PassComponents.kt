@@ -1,16 +1,12 @@
 package dev.finall.hyperkeepass.ui.components
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,20 +17,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -44,12 +37,24 @@ import dev.finall.hyperkeepass.ui.PassColors
 import dev.finall.hyperkeepass.ui.PassIcons
 import dev.finall.hyperkeepass.vault.TotpCode
 import dev.finall.hyperkeepass.vault.VaultEntry
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.InputField
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
+import top.yukonga.miuix.kmp.basic.ProgressIndicatorDefaults
+import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.basic.Search
+import top.yukonga.miuix.kmp.icon.basic.SearchCleanup
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.PressFeedbackType
 
 val CardShape: Shape = TeakContinuousCornerShape(22.dp)
-val PillShape: Shape = TeakContinuousCornerShape(10.dp)
-val ButtonShape: Shape = TeakContinuousCornerShape(16.dp)
 val AvatarShape: Shape = TeakContinuousCornerShape(13.dp)
 
 @Composable
@@ -68,48 +73,35 @@ fun Glyph(
 }
 
 @Composable
-fun Modifier.pressScale(interaction: MutableInteractionSource, pressed: Float = 0.97f): Modifier {
-    val isPressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) pressed else 1f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 550f),
-        label = "press_scale",
-    )
-    return graphicsLayer {
-        scaleX = scale
-        scaleY = scale
-    }
-}
-
-@Composable
 fun HyperCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
+    insideMargin: PaddingValues = PaddingValues(16.dp),
     content: @Composable () -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
-    val isDark = colors.background.luminance() < 0.5f
-    val borderColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
-    val interaction = remember { MutableInteractionSource() }
-
-    val base = modifier
+    val cardModifier = modifier
         .fillMaxWidth()
         .padding(horizontal = 16.dp)
-        .let { if (onClick != null) it.pressScale(interaction) else it }
-        .clip(CardShape)
-        .background(colors.surfaceContainer)
-        .border(0.5.dp, borderColor, CardShape)
-        .let {
-            if (onClick != null) {
-                it.clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            } else {
-                it
-            }
+    if (onClick != null) {
+        Card(
+            modifier = cardModifier,
+            insideMargin = insideMargin,
+            colors = CardDefaults.defaultColors(color = colors.surfaceContainer),
+            pressFeedbackType = PressFeedbackType.Sink,
+            showIndication = true,
+            onClick = onClick,
+        ) {
+            content()
         }
-        .padding(16.dp)
-
-    Box(modifier = base) {
-        content()
+    } else {
+        Card(
+            modifier = cardModifier,
+            insideMargin = insideMargin,
+            colors = CardDefaults.defaultColors(color = colors.surfaceContainer),
+        ) {
+            content()
+        }
     }
 }
 
@@ -122,20 +114,18 @@ fun SectionHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 4.dp),
+            .padding(end = 24.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
+        SmallTitle(
             text = text,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.Medium,
-            color = colors.onBackgroundVariant,
+            insideMargin = PaddingValues(start = 24.dp, top = 6.dp, end = 12.dp, bottom = 4.dp),
         )
         if (!trailing.isNullOrBlank()) {
             Text(
                 text = trailing,
-                fontSize = 12.sp,
+                fontSize = 12.5.sp,
                 color = colors.onBackgroundVariant,
             )
         }
@@ -149,35 +139,32 @@ fun HyperPrimaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     containerColor: Color = MiuixTheme.colorScheme.primary,
-    contentColor: Color = Color.White,
+    contentColor: Color = MiuixTheme.colorScheme.onPrimary,
     leadingIcon: ImageVector? = null,
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val alpha = if (enabled) 1f else 0.45f
-    Row(
-        modifier = modifier
-            .pressScale(interaction, pressed = 0.96f)
-            .clip(ButtonShape)
-            .background(containerColor.copy(alpha = alpha))
-            .clickable(
-                enabled = enabled,
-                interactionSource = interaction,
-                indication = null,
-                onClick = onClick,
-            )
-            .padding(horizontal = 18.dp, vertical = 14.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
+    val resolvedContent = if (enabled) contentColor else contentColor.copy(alpha = 0.7f)
+    Button(
+        onClick = onClick,
+        modifier = modifier,
+        enabled = enabled,
+        colors = ButtonDefaults.buttonColorsPrimary(
+            color = containerColor,
+            disabledColor = containerColor.copy(alpha = 0.42f),
+            contentColor = contentColor,
+            disabledContentColor = contentColor.copy(alpha = 0.7f),
+        ),
     ) {
         if (leadingIcon != null) {
-            Glyph(leadingIcon, contentColor, size = 18.dp)
+            Glyph(leadingIcon, resolvedContent, size = 18.dp)
             Spacer(Modifier.width(8.dp))
         }
         Text(
             text = text,
-            color = contentColor,
+            color = resolvedContent,
             fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -192,33 +179,80 @@ fun HyperSecondaryButton(
     tint: Color = MiuixTheme.colorScheme.onSurface,
 ) {
     val colors = MiuixTheme.colorScheme
-    val interaction = remember { MutableInteractionSource() }
-    Row(
-        modifier = modifier
-            .pressScale(interaction, pressed = 0.96f)
-            .clip(ButtonShape)
-            .background(colors.surfaceVariant)
-            .clickable(
-                enabled = enabled,
-                interactionSource = interaction,
-                indication = null,
-                onClick = onClick,
-            )
-            .padding(horizontal = 16.dp, vertical = 13.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
+    val resolvedTint = if (enabled) tint else colors.disabledOnSurface
+    Button(
+        onClick = onClick,
+        modifier = modifier,
+        enabled = enabled,
+        colors = ButtonDefaults.buttonColors(
+            color = colors.surfaceVariant,
+            disabledColor = colors.surfaceVariant.copy(alpha = 0.55f),
+            contentColor = tint,
+            disabledContentColor = colors.disabledOnSurface,
+        ),
     ) {
         if (leadingIcon != null) {
-            Glyph(leadingIcon, tint, size = 18.dp)
+            Glyph(leadingIcon, resolvedTint, size = 18.dp)
             Spacer(Modifier.width(8.dp))
         }
         Text(
             text = text,
-            color = tint,
-            fontSize = 14.5.sp,
+            color = resolvedTint,
+            fontSize = 15.sp,
             fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+@Composable
+fun HyperSearchInput(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onSearch: () -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MiuixTheme.colorScheme
+    InputField(
+        query = query,
+        onQueryChange = onQueryChange,
+        onSearch = { onSearch() },
+        expanded = false,
+        onExpandedChange = {},
+        label = label,
+        color = colors.surfaceContainer,
+        leadingIcon = {
+            Icon(
+                imageVector = MiuixIcons.Basic.Search,
+                contentDescription = null,
+                tint = colors.onSurfaceVariantSummary,
+                modifier = Modifier
+                    .padding(start = 14.dp, end = 8.dp)
+                    .size(18.dp),
+            )
+        },
+        trailingIcon = if (query.isNotEmpty()) {
+            {
+                IconButton(
+                    onClick = { onQueryChange("") },
+                    minHeight = 36.dp,
+                    minWidth = 36.dp,
+                ) {
+                    Icon(
+                        imageVector = MiuixIcons.Basic.SearchCleanup,
+                        contentDescription = "清除",
+                        tint = colors.onSurfaceVariantSummary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        } else {
+            null
+        },
+        modifier = modifier.fillMaxWidth(),
+    )
 }
 
 @Composable
@@ -336,13 +370,12 @@ fun VaultEntryCard(
             }
 
             if (entry.password.isNotBlank() || entry.hasTotp) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(colors.surfaceVariant)
-                        .clickable(onClick = onQuickCopy),
-                    contentAlignment = Alignment.Center,
+                IconButton(
+                    onClick = onQuickCopy,
+                    backgroundColor = colors.surfaceVariant,
+                    cornerRadius = 18.dp,
+                    minHeight = 36.dp,
+                    minWidth = 36.dp,
                 ) {
                     Glyph(PassIcons.Copy, colors.onSurface, size = 16.dp)
                 }
@@ -394,19 +427,7 @@ fun TotpCard(
                         )
                     }
                 }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(barColor.copy(alpha = 0.14f))
-                        .padding(horizontal = 9.dp, vertical = 3.dp),
-                ) {
-                    Text(
-                        text = "${totpCode.remainingSeconds}s",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = barColor,
-                    )
-                }
+                TagPill("${totpCode.remainingSeconds}s", barColor)
             }
 
             Row(
@@ -422,33 +443,25 @@ fun TotpCard(
                     letterSpacing = 2.sp,
                     color = if (urgent) PassColors.Danger else colors.onSurface,
                 )
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(colors.surfaceVariant)
-                        .clickable(onClick = onCopy),
-                    contentAlignment = Alignment.Center,
+                IconButton(
+                    onClick = onCopy,
+                    backgroundColor = colors.surfaceVariant,
+                    cornerRadius = 18.dp,
+                    minHeight = 36.dp,
+                    minWidth = 36.dp,
                 ) {
                     Glyph(PassIcons.Copy, colors.onSurface, size = 16.dp)
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(colors.surfaceVariant),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(totpCode.progress.coerceIn(0.02f, 1f))
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(barColor),
-                )
-            }
+            LinearProgressIndicator(
+                progress = { totpCode.progress.coerceIn(0.02f, 1f) },
+                height = 5.dp,
+                colors = ProgressIndicatorDefaults.progressIndicatorColors(
+                    foregroundColor = barColor,
+                    backgroundColor = colors.surfaceVariant,
+                ),
+            )
         }
     }
 }
@@ -484,11 +497,13 @@ fun EmptyStateCard(
                 fontSize = 16.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = colors.onSurface,
+                textAlign = TextAlign.Center,
             )
             Text(
                 text = subtitle,
                 fontSize = 13.5.sp,
                 color = colors.onBackgroundVariant,
+                textAlign = TextAlign.Center,
             )
             if (actionLabel != null && onAction != null) {
                 Spacer(Modifier.height(4.dp))

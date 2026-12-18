@@ -1,5 +1,7 @@
 package dev.finall.hyperkeepass.vault
 
+import dev.finall.hyperkeepass.services.HyperPasskeyService
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -54,5 +56,36 @@ class PasskeyCodecTest {
             update(signedBytes)
         }
         assertTrue("WebAuthn ECDSA assertion signature must verify", verifier.verify(signature))
+    }
+
+    @Test
+    fun parsePublicKeyRequestExtractsRpIdAndAllowCredentials() {
+        val reqJson = JSONObject().apply {
+            put("rpId", "auth.finall1008.top")
+            put(
+                "allowCredentials",
+                JSONArray().apply {
+                    put(JSONObject().put("type", "public-key").put("id", "abc-123_XYZ"))
+                    put(JSONObject().put("type", "public-key").put("id", ""))
+                },
+            )
+        }.toString()
+
+        val (rpId, allowIds) = HyperPasskeyService.parsePublicKeyRequest(reqJson)
+        assertEquals("auth.finall1008.top", rpId)
+        assertEquals(setOf("abc-123_XYZ"), allowIds)
+
+        val (fallbackRp, emptyIds) = HyperPasskeyService.parsePublicKeyRequest(
+            requestJson = """{"challenge":"abc"}""",
+            fallbackOrigin = "https://auth.finall1008.top:8999",
+        )
+        assertEquals("auth.finall1008.top", fallbackRp)
+        assertTrue(emptyIds.isEmpty())
+    }
+
+    @Test
+    fun normalizeCredentialIdHandlesBase64VariantsAndPadding() {
+        assertEquals("ab-cd_ef", KotpassVaultRepository.normalizeCredentialId("ab+cd/ef=="))
+        assertEquals("ab-cd_ef", KotpassVaultRepository.normalizeCredentialId(" ab-cd_ef "))
     }
 }

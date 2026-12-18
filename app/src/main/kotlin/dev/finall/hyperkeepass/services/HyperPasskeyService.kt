@@ -24,6 +24,7 @@ import androidx.credentials.provider.PasswordCredentialEntry
 import androidx.credentials.provider.ProviderClearCredentialStateRequest
 import androidx.credentials.provider.PublicKeyCredentialEntry
 import dev.finall.hyperkeepass.HyperKeePassApp
+import dev.finall.hyperkeepass.vault.PasskeyCodec
 import org.json.JSONObject
 
 class HyperPasskeyService : CredentialProviderService() {
@@ -76,13 +77,58 @@ class HyperPasskeyService : CredentialProviderService() {
         val responseBuilder = BeginGetCredentialResponse.Builder()
 
         if (!app.vaultRepository.isUnlocked) {
-            val unlockPi = createPendingIntent(PasskeyActivity.ACTION_UNLOCK_AND_GET, requestCode = 2010)
-            responseBuilder.addAuthenticationAction(
-                AuthenticationAction(
-                    title = "解锁 HyperPass 查看通行密钥与密码",
-                    pendingIntent = unlockPi,
-                ),
-            )
+            val dbLabel = app.settings.current.lastDatabaseName.ifBlank { "HyperPass 密码库" }
+            val pkOption = request.beginGetCredentialOptions
+                .filterIsInstance<BeginGetPublicKeyCredentialOption>()
+                .firstOrNull()
+            val pwOption = request.beginGetCredentialOptions
+                .filterIsInstance<BeginGetPasswordOption>()
+                .firstOrNull()
+
+            when {
+                pkOption != null -> {
+                    val (rpId, _) = parsePublicKeyRequest(pkOption.requestJson)
+                    val pi = createPendingIntent(
+                        action = PasskeyActivity.ACTION_GET_PASSKEY,
+                        requestCode = 2010,
+                    )
+                    val unlockEntry = PublicKeyCredentialEntry.Builder(
+                        context = this,
+                        username = UNLOCK_ENTRY_USERNAME,
+                        pendingIntent = pi,
+                        beginGetPublicKeyCredentialOption = pkOption,
+                    )
+                        .setDisplayName(rpId.ifBlank { dbLabel })
+                        .build()
+                    responseBuilder.addCredentialEntry(unlockEntry)
+                }
+
+                pwOption != null -> {
+                    val pi = createPendingIntent(
+                        action = PasskeyActivity.ACTION_GET_PASSWORD,
+                        requestCode = 2011,
+                    )
+                    val unlockEntry = PasswordCredentialEntry.Builder(
+                        context = this,
+                        username = UNLOCK_ENTRY_USERNAME,
+                        pendingIntent = pi,
+                        beginGetPasswordOption = pwOption,
+                    )
+                        .setDisplayName(dbLabel)
+                        .build()
+                    responseBuilder.addCredentialEntry(unlockEntry)
+                }
+
+                else -> {
+                    val unlockPi = createPendingIntent(PasskeyActivity.ACTION_UNLOCK_AND_GET, requestCode = 2012)
+                    responseBuilder.addAuthenticationAction(
+                        AuthenticationAction(
+                            title = "解锁 HyperPass 查看通行密钥与密码",
+                            pendingIntent = unlockPi,
+                        ),
+                    )
+                }
+            }
             callback.onResult(responseBuilder.build())
             return
         }
@@ -91,17 +137,7 @@ class HyperPasskeyService : CredentialProviderService() {
         for (option in request.beginGetCredentialOptions) {
             when (option) {
                 is BeginGetPublicKeyCredentialOption -> {
-                    val reqJson = runCatching { JSONObject(option.requestJson) }.getOrNull()
-                    val rpId = reqJson?.optString("rpId").orEmpty()
-                    val allowIds = buildSet {
-                        val arr = reqJson?.optJSONArray("allowCredentials")
-                        if (arr != null) {
-                            for (i in 0 until arr.length()) {
-                                val id = arr.optJSONObject(i)?.optString("id")
-                                if (!id.isNullOrBlank()) add(id)
-                            }
-                        }
-                    }
+                    val (rpId, allowIds) = parsePublicKeyRequest(option.requestJson)
                     val matches = app.vaultRepository.findMatchingPasskeys(rpId, allowIds)
                     for (entry in matches) {
                         val pk = entry.passkey ?: continue
@@ -110,9 +146,14 @@ class HyperPasskeyService : CredentialProviderService() {
                             requestCode = reqCode++,
                             entryId = entry.id.toString(),
                         )
+                        val username = pk.username
+                            .ifBlank { entry.username }
+                            .ifBlank { entry.title }
+                            .ifBlank { pk.relyingParty }
+                            .ifBlank { "Passkey" }
                         val pkEntry = PublicKeyCredentialEntry.Builder(
                             context = this,
-                            username = pk.username.ifBlank { entry.username.ifBlank { entry.title } },
+                            username = username,
                             pendingIntent = pi,
                             beginGetPublicKeyCredentialOption = option,
                         )
@@ -131,9 +172,12 @@ class HyperPasskeyService : CredentialProviderService() {
                             requestCode = reqCode++,
                             entryId = entry.id.toString(),
                         )
+                        val username = entry.username
+                            .ifBlank { entry.title }
+                            .ifBlank { "账号" }
                         val pwEntry = PasswordCredentialEntry.Builder(
                             context = this,
-                            username = entry.username.ifBlank { entry.title },
+                            username = username,
                             pendingIntent = pi,
                             beginGetPasswordOption = option,
                         )
@@ -171,5 +215,28 @@ class HyperPasskeyService : CredentialProviderService() {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
         )
+    }
+
+    companion object {
+        const val UNLOCK_ENTRY_USERNAME = "解锁 HyperPass"
+
+        internal fun parsePublicKeyRequest(
+            requestJson: String,
+            fallbackOrigin: String = "",
+        ): Pair<String, Set<String>> {
+            val reqJson = runCatching { JSONObject(requestJson) }.getOrNull()
+            val rpId = reqJson?.optString("rpId").orEmpty()
+                .ifBlank { PasskeyCodec.extractHost(fallbackOrigin) }
+            val allowIds = buildSet {
+                val arr = reqJson?.optJSONArray("allowCredentials")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val id = arr.optJSONObject(i)?.optString("id")
+                        if (!id.isNullOrBlank()) add(id)
+                    }
+                }
+            }
+            return rpId to allowIds
+        }
     }
 }

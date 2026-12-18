@@ -2,26 +2,25 @@ package dev.finall.hyperkeepass.ui.screens
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -31,7 +30,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -58,9 +56,17 @@ import dev.finall.hyperkeepass.vault.TotpEngine
 import dev.finall.hyperkeepass.vault.VaultEntry
 import dev.finall.hyperkeepass.vault.VaultGroup
 import kotlinx.coroutines.delay
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
+import top.yukonga.miuix.kmp.basic.ProgressIndicatorDefaults
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.window.WindowDialog
 
 @Composable
 fun EntryDetailScreen(
@@ -77,7 +83,7 @@ fun EntryDetailScreen(
     val listState = rememberLazyListState()
 
     var revealPassword by remember(entry.id) { mutableStateOf(false) }
-    var confirmDelete by remember { mutableStateOf(false) }
+    var showDeleteDialog by remember { mutableStateOf(false) }
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     LaunchedEffect(entry.totp) {
@@ -92,6 +98,36 @@ fun EntryDetailScreen(
     fun copy(label: String, value: String, sensitive: Boolean = true) {
         ClipboardHelper.copySensitive(context, label, value, clipboardClearSeconds, sensitive)
         Toast.makeText(context, "已复制 $label", Toast.LENGTH_SHORT).show()
+    }
+
+    WindowDialog(
+        show = showDeleteDialog,
+        title = "删除条目",
+        summary = "确定要从密码库中永久删除「${entry.title.ifBlank { "此条目" }}」吗？",
+        onDismissRequest = { showDeleteDialog = false },
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            TextButton(
+                text = "取消",
+                onClick = { showDeleteDialog = false },
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(
+                text = "确认删除",
+                onClick = {
+                    showDeleteDialog = false
+                    onDelete()
+                },
+                colors = ButtonDefaults.textButtonColorsPrimary(
+                    color = PassColors.Danger,
+                    textColor = colors.onPrimary,
+                ),
+                modifier = Modifier.weight(1f),
+            )
+        }
     }
 
     TeakPageScaffold(
@@ -138,12 +174,7 @@ fun EntryDetailScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text("动态验证码 (TOTP)", fontSize = 12.5.sp, color = colors.onBackgroundVariant)
-                                Text(
-                                    "${code.remainingSeconds}s",
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = barColor,
-                                )
+                                TagPill("${code.remainingSeconds}s", barColor)
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -158,32 +189,24 @@ fun EntryDetailScreen(
                                     letterSpacing = 2.sp,
                                     color = if (urgent) PassColors.Danger else colors.onSurface,
                                 )
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.surfaceVariant)
-                                        .clickable { copy("验证码", code.code) },
-                                    contentAlignment = Alignment.Center,
+                                IconButton(
+                                    onClick = { copy("验证码", code.code) },
+                                    backgroundColor = colors.surfaceVariant,
+                                    cornerRadius = 19.dp,
+                                    minHeight = 38.dp,
+                                    minWidth = 38.dp,
                                 ) {
                                     Glyph(PassIcons.Copy, colors.onSurface, size = 17.dp)
                                 }
                             }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(4.dp)
-                                    .clip(RoundedCornerShape(50))
-                                    .background(colors.surfaceVariant),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(code.progress.coerceIn(0.02f, 1f))
-                                        .height(4.dp)
-                                        .clip(RoundedCornerShape(50))
-                                        .background(barColor),
-                                )
-                            }
+                            LinearProgressIndicator(
+                                progress = { code.progress.coerceIn(0.02f, 1f) },
+                                height = 5.dp,
+                                colors = ProgressIndicatorDefaults.progressIndicatorColors(
+                                    foregroundColor = barColor,
+                                    backgroundColor = colors.surfaceVariant,
+                                ),
+                            )
                         }
                     }
                 }
@@ -191,59 +214,90 @@ fun EntryDetailScreen(
 
             if (entry.username.isNotBlank() || entry.password.isNotBlank() || entry.url.isNotBlank()) {
                 item(key = "creds") {
-                    HyperCard {
-                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            if (entry.username.isNotBlank()) {
-                                DetailFieldRow(
-                                    label = "账号 / 用户名",
-                                    value = entry.username,
-                                    onCopy = { copy("用户名", entry.username, sensitive = false) },
-                                )
-                            }
-                            if (entry.password.isNotBlank()) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        Text("密码", fontSize = 12.sp, color = colors.onBackgroundVariant)
-                                        Text(
-                                            text = if (revealPassword) entry.password else "•".repeat(entry.password.length.coerceIn(8, 18)),
-                                            fontSize = 16.sp,
-                                            fontFamily = if (revealPassword) FontFamily.Monospace else FontFamily.Default,
-                                            color = colors.onSurface,
-                                        )
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(CircleShape)
-                                            .background(colors.surfaceVariant)
-                                            .clickable { revealPassword = !revealPassword },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Glyph(if (revealPassword) PassIcons.EyeOff else PassIcons.Eye, colors.onSurface, size = 16.dp)
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(CircleShape)
-                                            .background(colors.surfaceVariant)
-                                            .clickable { copy("密码", entry.password, sensitive = true) },
-                                        contentAlignment = Alignment.Center,
+                    HyperCard(insideMargin = PaddingValues(0.dp)) {
+                        var hasPrev = false
+                        if (entry.username.isNotBlank()) {
+                            hasPrev = true
+                            BasicComponent(
+                                title = "账号 / 用户名",
+                                summary = entry.username,
+                                onClick = { copy("用户名", entry.username, sensitive = false) },
+                                endActions = {
+                                    IconButton(
+                                        onClick = { copy("用户名", entry.username, sensitive = false) },
+                                        backgroundColor = colors.surfaceVariant,
+                                        cornerRadius = 18.dp,
+                                        minHeight = 36.dp,
+                                        minWidth = 36.dp,
                                     ) {
                                         Glyph(PassIcons.Copy, colors.onSurface, size = 16.dp)
                                     }
-                                }
-                            }
-                            if (entry.url.isNotBlank()) {
-                                DetailFieldRow(
-                                    label = "网址",
-                                    value = entry.url,
-                                    onCopy = { copy("网址", entry.url, sensitive = false) },
+                                },
+                            )
+                        }
+                        if (entry.password.isNotBlank()) {
+                            if (hasPrev) HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                            hasPrev = true
+                            BasicComponent(
+                                onClick = { copy("密码", entry.password, sensitive = true) },
+                                endActions = {
+                                    IconButton(
+                                        onClick = { revealPassword = !revealPassword },
+                                        backgroundColor = colors.surfaceVariant,
+                                        cornerRadius = 18.dp,
+                                        minHeight = 36.dp,
+                                        minWidth = 36.dp,
+                                    ) {
+                                        Glyph(
+                                            if (revealPassword) PassIcons.EyeOff else PassIcons.Eye,
+                                            colors.onSurface,
+                                            size = 16.dp,
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    IconButton(
+                                        onClick = { copy("密码", entry.password, sensitive = true) },
+                                        backgroundColor = colors.surfaceVariant,
+                                        cornerRadius = 18.dp,
+                                        minHeight = 36.dp,
+                                        minWidth = 36.dp,
+                                    ) {
+                                        Glyph(PassIcons.Copy, colors.onSurface, size = 16.dp)
+                                    }
+                                },
+                            ) {
+                                Text(
+                                    text = "密码",
+                                    style = MiuixTheme.textStyles.headline1,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.onSurface,
+                                )
+                                Text(
+                                    text = if (revealPassword) entry.password else "•".repeat(entry.password.length.coerceIn(8, 18)),
+                                    style = MiuixTheme.textStyles.body2,
+                                    fontFamily = if (revealPassword) FontFamily.Monospace else FontFamily.Default,
+                                    color = colors.onSurfaceVariantSummary,
                                 )
                             }
+                        }
+                        if (entry.url.isNotBlank()) {
+                            if (hasPrev) HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                            BasicComponent(
+                                title = "网址",
+                                summary = entry.url,
+                                onClick = { copy("网址", entry.url, sensitive = false) },
+                                endActions = {
+                                    IconButton(
+                                        onClick = { copy("网址", entry.url, sensitive = false) },
+                                        backgroundColor = colors.surfaceVariant,
+                                        cornerRadius = 18.dp,
+                                        minHeight = 36.dp,
+                                        minWidth = 36.dp,
+                                    ) {
+                                        Glyph(PassIcons.Copy, colors.onSurface, size = 16.dp)
+                                    }
+                                },
+                            )
                         }
                     }
                 }
@@ -290,60 +344,15 @@ fun EntryDetailScreen(
 
             item(key = "danger") {
                 Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    if (!confirmDelete) {
-                        HyperSecondaryButton(
-                            text = "删除此条目",
-                            leadingIcon = PassIcons.Trash,
-                            tint = PassColors.Danger,
-                            onClick = { confirmDelete = true },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    } else {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            HyperSecondaryButton(
-                                text = "取消",
-                                onClick = { confirmDelete = false },
-                                modifier = Modifier.weight(1f),
-                            )
-                            HyperPrimaryButton(
-                                text = "确认删除",
-                                containerColor = PassColors.Danger,
-                                onClick = onDelete,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
+                    HyperSecondaryButton(
+                        text = "删除此条目",
+                        leadingIcon = PassIcons.Trash,
+                        tint = PassColors.Danger,
+                        onClick = { showDeleteDialog = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun DetailFieldRow(
-    label: String,
-    value: String,
-    onCopy: () -> Unit,
-) {
-    val colors = MiuixTheme.colorScheme
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(label, fontSize = 12.sp, color = colors.onBackgroundVariant)
-            Text(value, fontSize = 15.5.sp, color = colors.onSurface)
-        }
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(colors.surfaceVariant)
-                .clickable(onClick = onCopy),
-            contentAlignment = Alignment.Center,
-        ) {
-            Glyph(PassIcons.Copy, colors.onSurface, size = 16.dp)
         }
     }
 }
@@ -369,37 +378,52 @@ fun EntryEditorScreen(
         prefillOtpUri?.let { TotpEngine.parse(it) }
     }
 
-    var title by remember(existing, prefillOtpUri) {
-        mutableStateOf(
-            existing?.title ?: parsedPrefill?.issuer?.ifBlank { parsedPrefill.label }.orEmpty(),
-        )
-    }
-    var username by remember(existing, prefillOtpUri) {
-        mutableStateOf(existing?.username ?: parsedPrefill?.label.orEmpty())
-    }
-    var password by remember(existing) { mutableStateOf(existing?.password.orEmpty()) }
-    var url by remember(existing) { mutableStateOf(existing?.url.orEmpty()) }
-    var otpInput by remember(existing, prefillOtpUri) {
-        mutableStateOf(existing?.otpUri ?: prefillOtpUri.orEmpty())
-    }
-    var notes by remember(existing) { mutableStateOf(existing?.notes.orEmpty()) }
+    val titleState = rememberTextFieldState(
+        initialText = existing?.title ?: parsedPrefill?.issuer?.ifBlank { parsedPrefill.label }.orEmpty(),
+    )
+    val usernameState = rememberTextFieldState(
+        initialText = existing?.username ?: parsedPrefill?.label.orEmpty(),
+    )
+    val passwordState = rememberTextFieldState(initialText = existing?.password.orEmpty())
+    val urlState = rememberTextFieldState(initialText = existing?.url.orEmpty())
+    val otpState = rememberTextFieldState(initialText = existing?.otpUri ?: prefillOtpUri.orEmpty())
+    val notesState = rememberTextFieldState(initialText = existing?.notes.orEmpty())
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(scannedOtpResult) {
         val raw = scannedOtpResult
         if (!raw.isNullOrBlank()) {
-            otpInput = raw
+            otpState.setTextAndPlaceCursorAtEnd(raw)
             val p = TotpEngine.parse(raw)
             if (p != null) {
-                if (title.isBlank() && p.issuer.isNotBlank()) title = p.issuer
-                if (username.isBlank() && p.label.isNotBlank()) username = p.label
+                if (titleState.text.isBlank() && p.issuer.isNotBlank()) {
+                    titleState.setTextAndPlaceCursorAtEnd(p.issuer)
+                }
+                if (usernameState.text.isBlank() && p.label.isNotBlank()) {
+                    usernameState.setTextAndPlaceCursorAtEnd(p.label)
+                }
             }
             onConsumeScannedOtp()
         }
     }
 
-    val parsedOtpPreview = remember(otpInput) {
-        if (otpInput.isBlank()) null else TotpEngine.parse(otpInput)
+    val otpText = otpState.text.toString()
+    val parsedOtpPreview = remember(otpText) {
+        if (otpText.isBlank()) null else TotpEngine.parse(otpText)
+    }
+
+    LaunchedEffect(otpText) {
+        if (otpText.isNotBlank()) {
+            val p = TotpEngine.parse(otpText)
+            if (p != null) {
+                if (titleState.text.isBlank() && p.issuer.isNotBlank()) {
+                    titleState.setTextAndPlaceCursorAtEnd(p.issuer)
+                }
+                if (usernameState.text.isBlank() && p.label.isNotBlank()) {
+                    usernameState.setTextAndPlaceCursorAtEnd(p.label)
+                }
+            }
+        }
     }
 
     val screenTitle = when {
@@ -440,51 +464,43 @@ fun EntryEditorScreen(
                 HyperCard {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         TextField(
-                            value = title,
-                            onValueChange = { title = it; errorMsg = null },
+                            state = titleState,
                             label = "标题（如 GitHub、Google、OpenAI）",
-                            singleLine = true,
+                            lineLimits = TextFieldLineLimits.SingleLine,
                             modifier = Modifier.fillMaxWidth(),
                         )
                         TextField(
-                            value = username,
-                            onValueChange = { username = it },
+                            state = usernameState,
                             label = "用户名 / 邮箱（可选）",
-                            singleLine = true,
+                            lineLimits = TextFieldLineLimits.SingleLine,
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        if (!defaultOtpOnly || password.isNotBlank() || existing != null) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                TextField(
-                                    value = password,
-                                    onValueChange = { password = it },
-                                    label = "密码（纯 OTP 条目可留空）",
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.surfaceVariant)
-                                        .clickable {
-                                            password = PasswordGenerator.generate(GeneratorConfig())
-                                        },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Glyph(PassIcons.SparklesGen, colors.primary, size = 19.dp)
-                                }
-                            }
-                        }
-                        if (!defaultOtpOnly || url.isNotBlank() || existing != null) {
+                        if (!defaultOtpOnly || passwordState.text.isNotBlank() || existing != null) {
                             TextField(
-                                value = url,
-                                onValueChange = { url = it },
+                                state = passwordState,
+                                label = "密码（纯 OTP 条目可留空）",
+                                lineLimits = TextFieldLineLimits.SingleLine,
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = {
+                                            passwordState.setTextAndPlaceCursorAtEnd(
+                                                PasswordGenerator.generate(GeneratorConfig()),
+                                            )
+                                        },
+                                        minHeight = 36.dp,
+                                        minWidth = 36.dp,
+                                    ) {
+                                        Glyph(PassIcons.SparklesGen, colors.primary, size = 18.dp)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        if (!defaultOtpOnly || urlState.text.isNotBlank() || existing != null) {
+                            TextField(
+                                state = urlState,
                                 label = "网址（如 https://github.com，可选）",
-                                singleLine = true,
+                                lineLimits = TextFieldLineLimits.SingleLine,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -513,19 +529,11 @@ fun EntryEditorScreen(
                             )
                         }
                         TextField(
-                            value = otpInput,
-                            onValueChange = { raw ->
-                                otpInput = raw
-                                val p = TotpEngine.parse(raw)
-                                if (p != null) {
-                                    if (title.isBlank() && p.issuer.isNotBlank()) title = p.issuer
-                                    if (username.isBlank() && p.label.isNotBlank()) username = p.label
-                                }
-                            },
+                            state = otpState,
                             label = "粘贴 otpauth:// 链接或 Base32 密钥",
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        if (otpInput.isNotBlank()) {
+                        if (otpText.isNotBlank()) {
                             if (parsedOtpPreview != null) {
                                 val preview = TotpEngine.generate(parsedOtpPreview)
                                 Text(
@@ -548,10 +556,9 @@ fun EntryEditorScreen(
             item(key = "form_notes") {
                 HyperCard {
                     TextField(
-                        value = notes,
-                        onValueChange = { notes = it },
+                        state = notesState,
                         label = "备注（可选）",
-                        minLines = 3,
+                        lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 3),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -573,6 +580,9 @@ fun EntryEditorScreen(
                     HyperPrimaryButton(
                         text = "保存到密码库",
                         onClick = {
+                            val title = titleState.text.toString()
+                            val username = usernameState.text.toString()
+                            val otpInput = otpState.text.toString()
                             if (title.isBlank() && username.isBlank() && otpInput.isBlank()) {
                                 errorMsg = "请至少填写标题或 OTP 密钥"
                                 return@HyperPrimaryButton
@@ -581,15 +591,16 @@ fun EntryEditorScreen(
                                 errorMsg = "OTP 密钥格式无效，请检查后重试"
                                 return@HyperPrimaryButton
                             }
+                            errorMsg = null
                             onSave(
                                 EntryDraft(
                                     id = existing?.id,
                                     groupId = existing?.groupId ?: groups.firstOrNull()?.id,
                                     title = title.trim().ifBlank { username.trim().ifBlank { "未命名条目" } },
                                     username = username.trim(),
-                                    password = password,
-                                    url = url.trim(),
-                                    notes = notes.trim(),
+                                    password = passwordState.text.toString(),
+                                    url = urlState.text.toString().trim(),
+                                    notes = notesState.text.toString().trim(),
                                     otpInput = otpInput.trim(),
                                 ),
                             )

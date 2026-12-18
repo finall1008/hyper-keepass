@@ -11,8 +11,6 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,9 +34,9 @@ import dev.finall.hyperkeepass.vault.ClipboardHelper
 import dev.finall.hyperkeepass.vault.TotpEngine
 import dev.finall.hyperkeepass.vault.VaultEntry
 import kotlinx.coroutines.delay
+import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OtpScreen(
     entries: List<VaultEntry>,
@@ -82,10 +80,12 @@ fun OtpScreen(
             }
         },
     ) {
+        val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         TrackTeakPageScroll(listState, pageState)
-        PullToRefreshBox(
+        PullToRefresh(
             isRefreshing = isRefreshing,
             onRefresh = onRefresh,
+            contentPadding = PaddingValues(top = statusBarTop + TeakChromeDefaults.TopBarHeight),
             modifier = Modifier.fillMaxSize(),
         ) {
             LazyColumn(
@@ -93,8 +93,7 @@ fun OtpScreen(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(
-                    top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() +
-                        TeakChromeDefaults.ContentTopPadding,
+                    top = statusBarTop + TeakChromeDefaults.ContentTopPadding,
                     bottom = 148.dp,
                 ),
             ) {
