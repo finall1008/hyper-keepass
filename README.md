@@ -15,3 +15,7 @@ HyperOS 3 / TeakUI + Miuix 风格的 Android KeePass (KDBX 3/4) 密码管理器�
 ```bash
 ./gradlew testDebugUnitTest assembleDebug
 ```
+
+## 许可
+
+本项目以 [GPL-3.0](LICENSE) 分发。界面组件 `TeakUI` 来自 [bdFun](https://github.com/QxTeak/bdFun)（GPL-3.0），并依赖 [Miuix](https://github.com/compose-miuix-ui/miuix)（Apache-2.0）；来源与第三方声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 与 `TeakUI/docs/PROVENANCE.md`。

@@ -61,7 +61,7 @@ class PasskeyCodecTest {
     @Test
     fun parsePublicKeyRequestExtractsRpIdAndAllowCredentials() {
         val reqJson = JSONObject().apply {
-            put("rpId", "auth.finall1008.top")
+            put("rpId", "auth.example.com")
             put(
                 "allowCredentials",
                 JSONArray().apply {
@@ -72,14 +72,14 @@ class PasskeyCodecTest {
         }.toString()
 
         val (rpId, allowIds) = HyperPasskeyService.parsePublicKeyRequest(reqJson)
-        assertEquals("auth.finall1008.top", rpId)
+        assertEquals("auth.example.com", rpId)
         assertEquals(setOf("abc-123_XYZ"), allowIds)
 
         val (fallbackRp, emptyIds) = HyperPasskeyService.parsePublicKeyRequest(
             requestJson = """{"challenge":"abc"}""",
-            fallbackOrigin = "https://auth.finall1008.top:8999",
+            fallbackOrigin = "https://auth.example.com:8999",
         )
-        assertEquals("auth.finall1008.top", fallbackRp)
+        assertEquals("auth.example.com", fallbackRp)
         assertTrue(emptyIds.isEmpty())
     }
 
