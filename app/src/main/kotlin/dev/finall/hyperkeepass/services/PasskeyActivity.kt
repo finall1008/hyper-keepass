@@ -72,6 +72,7 @@ import dev.finall.hyperkeepass.ui.components.Glyph
 import dev.finall.hyperkeepass.ui.components.HyperSearchInput
 import dev.finall.hyperkeepass.vault.EntryDraft
 import dev.finall.hyperkeepass.vault.PasskeyCodec
+import dev.finall.hyperkeepass.vault.QuickUnlockMethod
 import dev.finall.hyperkeepass.vault.VaultEntry
 import dev.finall.hyperkeepass.vault.VaultState
 import kotlinx.coroutines.launch
@@ -113,10 +114,13 @@ class PasskeyActivity : FragmentActivity() {
             HyperKeePassTheme(themeMode = prefs.themeMode, transparentWindow = true) {
                 when (val vs = vaultState) {
                     VaultState.Locked -> {
-                        val hasBio = remember(prefs.lastDatabaseUri) {
-                            app.biometricStore.hasBoundCredential(prefs.lastDatabaseUri)
+                        val boundMethod = remember(prefs.lastDatabaseUri) {
+                            if (prefs.lastDatabaseUri.isBlank()) {
+                                QuickUnlockMethod.NONE
+                            } else {
+                                app.biometricStore.boundMethod(prefs.lastDatabaseUri)
+                            }
                         }
-                        val bioAvailable = remember { app.biometricStore.isBiometricAvailable() }
                         var autoPrompted by remember(prefs.lastDatabaseUri) { mutableStateOf(false) }
 
                         fun triggerBiometric() {
@@ -132,15 +136,17 @@ class PasskeyActivity : FragmentActivity() {
                                     scope.launch {
                                         val res = app.vaultRepository.openDatabase(Uri.parse(uriStr), pwd)
                                         isUnlocking = false
-                                        if (res.isFailure) errorMsg = "指纹解锁失败，请使用主密码"
+                                        if (res.isFailure) {
+                                            errorMsg = "${boundMethod.displayName}解锁失败，请使用主密码"
+                                        }
                                     }
                                 },
                                 onError = { msg -> errorMsg = msg },
                             )
                         }
 
-                        LaunchedEffect(prefs.lastDatabaseUri, hasBio) {
-                            if (prefs.lastDatabaseUri.isNotBlank() && hasBio && bioAvailable && !autoPrompted) {
+                        LaunchedEffect(prefs.lastDatabaseUri, boundMethod) {
+                            if (prefs.lastDatabaseUri.isNotBlank() && boundMethod.isAvailable && !autoPrompted) {
                                 autoPrompted = true
                                 triggerBiometric()
                             }
@@ -149,7 +155,7 @@ class PasskeyActivity : FragmentActivity() {
                         UnlockPasskeySheet(
                             databaseName = prefs.lastDatabaseName,
                             databaseUri = prefs.lastDatabaseUri,
-                            hasBiometricBound = hasBio && bioAvailable,
+                            boundUnlockMethod = boundMethod,
                             isUnlocking = isUnlocking,
                             errorMessage = errorMsg,
                             onDismiss = { cancelAction(action) },
@@ -833,7 +839,7 @@ private fun CredentialPickerSheet(
 private fun UnlockPasskeySheet(
     databaseName: String,
     databaseUri: String,
-    hasBiometricBound: Boolean,
+    boundUnlockMethod: QuickUnlockMethod,
     isUnlocking: Boolean,
     errorMessage: String?,
     onDismiss: () -> Unit,
@@ -843,6 +849,7 @@ private fun UnlockPasskeySheet(
     val colors = MiuixTheme.colorScheme
     val passwordState = rememberTextFieldState()
     var showPassword by remember { mutableStateOf(false) }
+    val hasQuickUnlock = boundUnlockMethod.isAvailable
 
     CredentialBottomSheetContainer(onDismiss = onDismiss, allowDismiss = !isUnlocking) {
         SheetBrandTopBar(onDismiss = onDismiss, allowDismiss = !isUnlocking)
@@ -870,7 +877,7 @@ private fun UnlockPasskeySheet(
                     modifier = Modifier.fillMaxWidth(),
                 )
             } else {
-                if (hasBiometricBound) {
+                if (hasQuickUnlock) {
                     Button(
                         onClick = onUnlockWithBiometric,
                         enabled = !isUnlocking,
@@ -886,9 +893,21 @@ private fun UnlockPasskeySheet(
                             Spacer(Modifier.width(8.dp))
                             Text("正在解锁...", color = colors.onPrimary, fontWeight = FontWeight.Medium)
                         } else {
-                            Glyph(PassIcons.Fingerprint, colors.onPrimary, size = 18.dp)
+                            Glyph(
+                                icon = if (boundUnlockMethod == QuickUnlockMethod.BIOMETRIC) {
+                                    PassIcons.Fingerprint
+                                } else {
+                                    PassIcons.Lock
+                                },
+                                tint = colors.onPrimary,
+                                size = 18.dp,
+                            )
                             Spacer(Modifier.width(8.dp))
-                            Text("指纹验证解锁", color = colors.onPrimary, fontWeight = FontWeight.Medium)
+                            Text(
+                                text = boundUnlockMethod.verifyButtonLabel,
+                                color = colors.onPrimary,
+                                fontWeight = FontWeight.Medium,
+                            )
                         }
                     }
                     Spacer(Modifier.height(12.dp))
@@ -954,7 +973,7 @@ private fun UnlockPasskeySheet(
                             if (pwd.isNotEmpty()) onUnlockWithPassword(pwd)
                         },
                         enabled = passwordState.text.isNotEmpty() && !isUnlocking,
-                        colors = if (hasBiometricBound) {
+                        colors = if (hasQuickUnlock) {
                             ButtonDefaults.textButtonColors()
                         } else {
                             ButtonDefaults.textButtonColorsPrimary()

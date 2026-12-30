@@ -17,27 +17,147 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
+ * Supported quick-unlock mechanisms on the current device.
+ * Strong biometrics are preferred; when unavailable, secure lock screen credentials
+ * (PIN / pattern / password) are used as a fallback.
+ */
+enum class QuickUnlockMethod {
+    BIOMETRIC,
+    DEVICE_CREDENTIAL,
+    NONE,
+    ;
+
+    val isAvailable: Boolean
+        get() = this != NONE
+
+    val displayName: String
+        get() = when (this) {
+            BIOMETRIC -> "指纹"
+            DEVICE_CREDENTIAL -> "锁屏密码"
+            NONE -> "快速解锁"
+        }
+
+    val oneTapButtonLabel: String
+        get() = when (this) {
+            BIOMETRIC -> "指纹一键解锁"
+            DEVICE_CREDENTIAL -> "锁屏密码一键解锁"
+            NONE -> "快速解锁"
+        }
+
+    val verifyButtonLabel: String
+        get() = when (this) {
+            BIOMETRIC -> "指纹验证解锁"
+            DEVICE_CREDENTIAL -> "锁屏密码解锁"
+            NONE -> "验证解锁"
+        }
+}
+
+internal object QuickUnlockPolicy {
+    const val MODE_BIOMETRIC = "biometric"
+    const val MODE_DEVICE_CREDENTIAL = "device_credential"
+
+    fun resolveAvailableMethod(
+        biometricStrongStatus: Int,
+        deviceCredentialStatus: Int,
+    ): QuickUnlockMethod = when {
+        biometricStrongStatus == BiometricManager.BIOMETRIC_SUCCESS -> QuickUnlockMethod.BIOMETRIC
+        deviceCredentialStatus == BiometricManager.BIOMETRIC_SUCCESS -> QuickUnlockMethod.DEVICE_CREDENTIAL
+        else -> QuickUnlockMethod.NONE
+    }
+
+    fun parseStoredMode(storedMode: String?): QuickUnlockMethod = when (storedMode) {
+        null, "", MODE_BIOMETRIC -> QuickUnlockMethod.BIOMETRIC
+        MODE_DEVICE_CREDENTIAL -> QuickUnlockMethod.DEVICE_CREDENTIAL
+        else -> QuickUnlockMethod.NONE
+    }
+
+    fun serializeMode(method: QuickUnlockMethod): String = when (method) {
+        QuickUnlockMethod.BIOMETRIC -> MODE_BIOMETRIC
+        QuickUnlockMethod.DEVICE_CREDENTIAL -> MODE_DEVICE_CREDENTIAL
+        QuickUnlockMethod.NONE -> ""
+    }
+
+    fun resolveBoundMethod(
+        hasStoredCredential: Boolean,
+        storedMode: String?,
+        biometricStrongStatus: Int,
+        deviceCredentialStatus: Int,
+    ): QuickUnlockMethod {
+        if (!hasStoredCredential) return QuickUnlockMethod.NONE
+        val parsed = parseStoredMode(storedMode)
+        return when (parsed) {
+            QuickUnlockMethod.BIOMETRIC ->
+                if (biometricStrongStatus == BiometricManager.BIOMETRIC_SUCCESS) {
+                    QuickUnlockMethod.BIOMETRIC
+                } else {
+                    QuickUnlockMethod.NONE
+                }
+            QuickUnlockMethod.DEVICE_CREDENTIAL ->
+                if (deviceCredentialStatus == BiometricManager.BIOMETRIC_SUCCESS) {
+                    QuickUnlockMethod.DEVICE_CREDENTIAL
+                } else {
+                    QuickUnlockMethod.NONE
+                }
+            QuickUnlockMethod.NONE -> QuickUnlockMethod.NONE
+        }
+    }
+
+    fun allowedAuthenticatorsFor(method: QuickUnlockMethod): Int = when (method) {
+        QuickUnlockMethod.BIOMETRIC -> BiometricManager.Authenticators.BIOMETRIC_STRONG
+        QuickUnlockMethod.DEVICE_CREDENTIAL -> BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        QuickUnlockMethod.NONE -> 0
+    }
+
+    fun keyAuthTypeFor(method: QuickUnlockMethod): Int = when (method) {
+        QuickUnlockMethod.BIOMETRIC -> KeyProperties.AUTH_BIOMETRIC_STRONG
+        QuickUnlockMethod.DEVICE_CREDENTIAL -> KeyProperties.AUTH_DEVICE_CREDENTIAL
+        QuickUnlockMethod.NONE -> 0
+    }
+
+    fun shouldSetNegativeButton(method: QuickUnlockMethod): Boolean =
+        method == QuickUnlockMethod.BIOMETRIC
+
+    fun shouldInvalidateOnBiometricEnrollment(method: QuickUnlockMethod): Boolean =
+        method == QuickUnlockMethod.BIOMETRIC
+}
+
+/**
  * Clean, bug-free Android Keystore + BiometricPrompt credential store.
  * Always allocates a brand-new Cipher (and lets Android Keystore generate a fresh random IV)
  * on every encryption call, completely eliminating KeePassDX's "IV has already been used" crash.
+ * Supports strong biometrics and falls back to lock screen credentials (PIN / pattern / password)
+ * on devices without available biometrics.
  */
 class BiometricVaultStore(context: Context) {
 
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    fun isBiometricAvailable(): Boolean {
+    fun availableMethod(): QuickUnlockMethod {
         val mgr = BiometricManager.from(appContext)
-        return mgr.canAuthenticate(AUTHENTICATORS) == BiometricManager.BIOMETRIC_SUCCESS
+        return QuickUnlockPolicy.resolveAvailableMethod(
+            biometricStrongStatus = mgr.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG),
+            deviceCredentialStatus = mgr.canAuthenticate(BiometricManager.Authenticators.DEVICE_CREDENTIAL),
+        )
     }
 
-    fun hasBoundCredential(databaseUri: String): Boolean {
-        if (databaseUri.isBlank()) return false
+    fun isBiometricAvailable(): Boolean = availableMethod().isAvailable
+
+    fun boundMethod(databaseUri: String): QuickUnlockMethod {
+        if (databaseUri.isBlank()) return QuickUnlockMethod.NONE
         val id = keyHash(databaseUri)
-        val hasCiphertext = !prefs.getString("ct_$id", null).isNullOrBlank()
-        val hasIv = !prefs.getString("iv_$id", null).isNullOrBlank()
-        return hasCiphertext && hasIv && getKeyOrNull(aliasFor(id)) != null
+        val hasStored = hasStoredMaterial(id)
+        val storedMode = prefs.getString("mode_$id", null)
+        val mgr = BiometricManager.from(appContext)
+        return QuickUnlockPolicy.resolveBoundMethod(
+            hasStoredCredential = hasStored,
+            storedMode = storedMode,
+            biometricStrongStatus = mgr.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG),
+            deviceCredentialStatus = mgr.canAuthenticate(BiometricManager.Authenticators.DEVICE_CREDENTIAL),
+        )
     }
+
+    fun hasBoundCredential(databaseUri: String): Boolean = boundMethod(databaseUri).isAvailable
 
     fun clearCredential(databaseUri: String) {
         if (databaseUri.isBlank()) return
@@ -45,6 +165,7 @@ class BiometricVaultStore(context: Context) {
         prefs.edit()
             .remove("ct_$id")
             .remove("iv_$id")
+            .remove("mode_$id")
             .apply()
         runCatching {
             val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
@@ -63,19 +184,21 @@ class BiometricVaultStore(context: Context) {
     }
 
     /**
-     * Prompts biometric authentication and encrypts [masterPassword] with a brand-new AES-GCM Cipher.
+     * Prompts biometric or lock screen credential authentication and encrypts [masterPassword]
+     * with a brand-new AES-GCM Cipher.
      */
     fun enrollBiometric(
         activity: FragmentActivity,
         databaseUri: String,
         masterPassword: String,
-        title: String = "绑定指纹解锁",
-        subtitle: String = "验证指纹后下次可直接解锁密码库",
-        onSuccess: () -> Unit,
+        title: String? = null,
+        subtitle: String? = null,
+        onSuccess: (QuickUnlockMethod) -> Unit,
         onError: (String) -> Unit,
     ) {
-        if (!isBiometricAvailable()) {
-            onError("当前设备未开启指纹或生物识别")
+        val method = availableMethod()
+        if (!method.isAvailable) {
+            onError("当前设备未开启指纹或锁屏密码")
             return
         }
         val id = keyHash(databaseUri)
@@ -83,13 +206,24 @@ class BiometricVaultStore(context: Context) {
 
         val cipher = try {
             // Recreate fresh key so invalidated keys never block re-enrollment
-            val key = createFreshKey(alias)
+            val key = createFreshKey(alias, method)
             Cipher.getInstance(TRANSFORMATION).apply {
                 init(Cipher.ENCRYPT_MODE, key)
             }
         } catch (e: Exception) {
             onError("初始化安全密钥失败：${e.message ?: e.javaClass.simpleName}")
             return
+        }
+
+        val resolvedTitle = title ?: when (method) {
+            QuickUnlockMethod.BIOMETRIC -> "绑定指纹解锁"
+            QuickUnlockMethod.DEVICE_CREDENTIAL -> "绑定锁屏密码解锁"
+            QuickUnlockMethod.NONE -> "绑定快速解锁"
+        }
+        val resolvedSubtitle = subtitle ?: when (method) {
+            QuickUnlockMethod.BIOMETRIC -> "验证指纹后下次可直接解锁密码库"
+            QuickUnlockMethod.DEVICE_CREDENTIAL -> "验证锁屏密码后下次可直接解锁密码库"
+            QuickUnlockMethod.NONE -> "验证后下次可直接解锁密码库"
         }
 
         val executor = ContextCompat.getMainExecutor(activity)
@@ -106,19 +240,21 @@ class BiometricVaultStore(context: Context) {
                         prefs.edit()
                             .putString("ct_$id", Base64.encodeToString(ciphertext, Base64.NO_WRAP))
                             .putString("iv_$id", Base64.encodeToString(iv, Base64.NO_WRAP))
+                            .putString("mode_$id", QuickUnlockPolicy.serializeMode(method))
                             .apply()
-                        onSuccess()
+                        onSuccess(method)
                     } catch (e: Exception) {
                         clearCredential(databaseUri)
-                        onError("保存指纹凭据失败：${e.message ?: e.javaClass.simpleName}")
+                        onError("保存${method.displayName}凭据失败：${e.message ?: e.javaClass.simpleName}")
                     }
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     if (errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+                        errorCode == BiometricPrompt.ERROR_CANCELED ||
                         errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON
                     ) {
-                        onError("已取消指纹验证")
+                        onError("已取消${method.displayName}验证")
                     } else {
                         onError(errString.toString())
                     }
@@ -126,40 +262,52 @@ class BiometricVaultStore(context: Context) {
             },
         )
 
-        val promptInfo = BiometricPrompt.PromptInfo.Builder()
-            .setTitle(title)
-            .setSubtitle(subtitle)
-            .setNegativeButtonText("取消")
-            .setAllowedAuthenticators(AUTHENTICATORS)
-            .build()
+        val promptInfo = buildPromptInfo(
+            method = method,
+            title = resolvedTitle,
+            subtitle = resolvedSubtitle,
+            negativeButtonText = "取消",
+        )
 
         prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
     }
 
     /**
-     * Prompts biometric authentication and decrypts the bound master password for [databaseUri].
+     * Prompts biometric or lock screen credential authentication and decrypts the bound master
+     * password for [databaseUri].
      */
     fun decryptPassword(
         activity: FragmentActivity,
         databaseUri: String,
-        title: String = "指纹解锁密码库",
-        subtitle: String = "验证指纹以解锁",
+        title: String? = null,
+        subtitle: String? = null,
         onSuccess: (String) -> Unit,
         onError: (String) -> Unit,
         onCancel: (() -> Unit)? = null,
         onUsePassword: (() -> Unit)? = null,
     ) {
-        if (!isBiometricAvailable()) {
-            onError("当前设备未开启生物识别")
-            return
-        }
         val id = keyHash(databaseUri)
         val ctB64 = prefs.getString("ct_$id", null)
         val ivB64 = prefs.getString("iv_$id", null)
         val key = getKeyOrNull(aliasFor(id))
-        if (ctB64.isNullOrBlank() || ivB64.isNullOrBlank() || key == null) {
+        val hasStored = !ctB64.isNullOrBlank() && !ivB64.isNullOrBlank() && key != null
+        val available = availableMethod()
+        val method = boundMethod(databaseUri)
+
+        if (!hasStored) {
             clearCredential(databaseUri)
-            onError("指纹凭据尚未绑定，请先使用主密码解锁并开启指纹")
+            val fallbackLabel = if (available.isAvailable) available.displayName else "指纹或锁屏密码"
+            onError("${fallbackLabel}凭据尚未绑定，请先使用主密码解锁并开启")
+            return
+        }
+
+        if (!method.isAvailable) {
+            clearCredential(databaseUri)
+            if (available.isAvailable) {
+                onError("原快速解锁凭据已失效，请用主密码解锁后重新绑定${available.displayName}")
+            } else {
+                onError("当前设备未开启指纹或锁屏密码")
+            }
             return
         }
 
@@ -172,12 +320,23 @@ class BiometricVaultStore(context: Context) {
             }
         } catch (e: KeyPermanentlyInvalidatedException) {
             clearCredential(databaseUri)
-            onError("系统指纹已变更，请用主密码解锁后重新绑定")
+            onError("系统${method.displayName}已变更，请用主密码解锁后重新绑定")
             return
         } catch (e: Exception) {
             clearCredential(databaseUri)
             onError("初始化解密失败：${e.message ?: e.javaClass.simpleName}")
             return
+        }
+
+        val resolvedTitle = title ?: when (method) {
+            QuickUnlockMethod.BIOMETRIC -> "指纹解锁密码库"
+            QuickUnlockMethod.DEVICE_CREDENTIAL -> "锁屏密码解锁密码库"
+            QuickUnlockMethod.NONE -> "解锁密码库"
+        }
+        val resolvedSubtitle = subtitle ?: when (method) {
+            QuickUnlockMethod.BIOMETRIC -> "验证指纹以解锁"
+            QuickUnlockMethod.DEVICE_CREDENTIAL -> "验证锁屏密码以解锁"
+            QuickUnlockMethod.NONE -> "验证以解锁"
         }
 
         val executor = ContextCompat.getMainExecutor(activity)
@@ -192,19 +351,19 @@ class BiometricVaultStore(context: Context) {
                         onSuccess(plaintext)
                     } catch (e: Exception) {
                         clearCredential(databaseUri)
-                        onError("指纹解密失败，请用主密码重新绑定")
+                        onError("${method.displayName}解密失败，请用主密码重新绑定")
                     }
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     when (errorCode) {
                         BiometricPrompt.ERROR_NEGATIVE_BUTTON -> {
-                            onUsePassword?.invoke() ?: onError("已取消指纹解锁")
+                            onUsePassword?.invoke() ?: onError("已取消${method.displayName}解锁")
                         }
                         BiometricPrompt.ERROR_USER_CANCELED,
                         BiometricPrompt.ERROR_CANCELED,
                         -> {
-                            onCancel?.invoke() ?: onError("已取消指纹解锁")
+                            onCancel?.invoke() ?: onError("已取消${method.displayName}解锁")
                         }
                         else -> onError(errString.toString())
                     }
@@ -212,17 +371,39 @@ class BiometricVaultStore(context: Context) {
             },
         )
 
-        val promptInfo = BiometricPrompt.PromptInfo.Builder()
-            .setTitle(title)
-            .setSubtitle(subtitle)
-            .setNegativeButtonText("使用主密码")
-            .setAllowedAuthenticators(AUTHENTICATORS)
-            .build()
+        val promptInfo = buildPromptInfo(
+            method = method,
+            title = resolvedTitle,
+            subtitle = resolvedSubtitle,
+            negativeButtonText = "使用主密码",
+        )
 
         prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
     }
 
-    private fun createFreshKey(alias: String): SecretKey {
+    private fun buildPromptInfo(
+        method: QuickUnlockMethod,
+        title: String,
+        subtitle: String,
+        negativeButtonText: String,
+    ): BiometricPrompt.PromptInfo {
+        val builder = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(title)
+            .setSubtitle(subtitle)
+            .setAllowedAuthenticators(QuickUnlockPolicy.allowedAuthenticatorsFor(method))
+        if (QuickUnlockPolicy.shouldSetNegativeButton(method)) {
+            builder.setNegativeButtonText(negativeButtonText)
+        }
+        return builder.build()
+    }
+
+    private fun hasStoredMaterial(id: String): Boolean {
+        val hasCiphertext = !prefs.getString("ct_$id", null).isNullOrBlank()
+        val hasIv = !prefs.getString("iv_$id", null).isNullOrBlank()
+        return hasCiphertext && hasIv && getKeyOrNull(aliasFor(id)) != null
+    }
+
+    private fun createFreshKey(alias: String, method: QuickUnlockMethod): SecretKey {
         val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         if (ks.containsAlias(alias)) {
             ks.deleteEntry(alias)
@@ -236,8 +417,10 @@ class BiometricVaultStore(context: Context) {
             .setKeySize(256)
             .setRandomizedEncryptionRequired(true)
             .setUserAuthenticationRequired(true)
-            .setInvalidatedByBiometricEnrollment(true)
-            .setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
+            .setInvalidatedByBiometricEnrollment(
+                QuickUnlockPolicy.shouldInvalidateOnBiometricEnrollment(method),
+            )
+            .setUserAuthenticationParameters(0, QuickUnlockPolicy.keyAuthTypeFor(method))
             .build()
 
         val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
@@ -262,6 +445,5 @@ class BiometricVaultStore(context: Context) {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val ALIAS_PREFIX = "hk_bio_v1_"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
-        private const val AUTHENTICATORS = BiometricManager.Authenticators.BIOMETRIC_STRONG
     }
 }

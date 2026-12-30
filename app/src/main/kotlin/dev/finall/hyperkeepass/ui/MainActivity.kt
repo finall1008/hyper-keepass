@@ -61,6 +61,7 @@ import dev.finall.hyperkeepass.ui.screens.SearchScreen
 import dev.finall.hyperkeepass.ui.screens.SettingsScreen
 import dev.finall.hyperkeepass.ui.screens.UnlockScreen
 import dev.finall.hyperkeepass.ui.screens.VaultScreen
+import dev.finall.hyperkeepass.vault.QuickUnlockMethod
 import dev.finall.hyperkeepass.vault.VaultState
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -92,6 +93,7 @@ class MainActivity : FragmentActivity() {
     private val editorScannedOtpState = mutableStateOf<String?>(null)
     private var scanTargetIsEditor = false
     private val biometricRevState = mutableStateOf(0)
+    private var lastQuickUnlockMethod: QuickUnlockMethod? = null
     private val autofillEnabledState = mutableStateOf(false)
 
     private val qrScanLauncher = registerForActivityResult(
@@ -231,10 +233,12 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
-            val hasBiometricBound = remember(prefs.lastDatabaseUri, bioRev) {
-                app.biometricStore.hasBoundCredential(prefs.lastDatabaseUri)
+            val boundUnlockMethod = remember(prefs.lastDatabaseUri, bioRev) {
+                app.biometricStore.boundMethod(prefs.lastDatabaseUri)
             }
-            val biometricAvailable = remember { app.biometricStore.isBiometricAvailable() }
+            val availableUnlockMethod = remember(bioRev) {
+                app.biometricStore.availableMethod()
+            }
 
             HyperKeePassTheme(themeMode = prefs.themeMode) {
                 when (val vs = vaultState) {
@@ -242,8 +246,8 @@ class MainActivity : FragmentActivity() {
                         UnlockScreen(
                             databaseName = prefs.lastDatabaseName,
                             databaseUri = prefs.lastDatabaseUri,
-                            hasBiometricBound = hasBiometricBound,
-                            biometricAvailable = biometricAvailable,
+                            boundUnlockMethod = boundUnlockMethod,
+                            availableUnlockMethod = availableUnlockMethod,
                             isUnlocking = isUnlocking,
                             errorMessage = unlockError,
                             oneDriveEmail = oneDriveState.accountEmail,
@@ -265,14 +269,18 @@ class MainActivity : FragmentActivity() {
                                     val res = app.vaultRepository.openDatabase(Uri.parse(uriStr), pwd)
                                     isUnlocking = false
                                     if (res.isSuccess) {
-                                        if (bindBio && biometricAvailable) {
+                                        if (bindBio && availableUnlockMethod.isAvailable) {
                                             app.biometricStore.enrollBiometric(
                                                 activity = this@MainActivity,
                                                 databaseUri = uriStr,
                                                 masterPassword = pwd,
-                                                onSuccess = {
+                                                onSuccess = { enrolledMethod ->
                                                     biometricRevState.value++
-                                                    Toast.makeText(this@MainActivity, "指纹解锁已绑定", Toast.LENGTH_SHORT).show()
+                                                    Toast.makeText(
+                                                        this@MainActivity,
+                                                        "${enrolledMethod.displayName}解锁已绑定",
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
                                                 },
                                                 onError = { msg ->
                                                     Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
@@ -287,6 +295,7 @@ class MainActivity : FragmentActivity() {
                             onUnlockWithBiometric = {
                                 val uriStr = prefs.lastDatabaseUri
                                 if (uriStr.isBlank()) return@UnlockScreen
+                                val activeMethod = app.biometricStore.boundMethod(uriStr)
                                 unlockError = null
                                 app.biometricStore.decryptPassword(
                                     activity = this@MainActivity,
@@ -297,7 +306,7 @@ class MainActivity : FragmentActivity() {
                                             val res = app.vaultRepository.openDatabase(Uri.parse(uriStr), decryptedPwd)
                                             isUnlocking = false
                                             if (res.isFailure) {
-                                                unlockError = "指纹解密后打开失败，请用主密码解锁"
+                                                unlockError = "${activeMethod.displayName}解密后打开失败，请用主密码解锁"
                                             }
                                         }
                                     },
@@ -481,17 +490,22 @@ class MainActivity : FragmentActivity() {
                                             oneDriveEmail = oneDriveState.accountEmail,
                                             oneDriveConnected = oneDriveState.isConnected,
                                             oneDriveDeviceCode = oneDriveDeviceCode,
-                                            biometricAvailable = biometricAvailable,
-                                            hasBiometricBound = hasBiometricBound,
+                                            availableUnlockMethod = availableUnlockMethod,
+                                            boundUnlockMethod = boundUnlockMethod,
                                             isAutofillEnabled = isAutofillEnabled,
                                             onBack = { pop() },
                                             onConnectOneDrive = { connectOneDriveDirect() },
                                             onToggleBiometric = { enable ->
                                                 val uriStr = prefs.lastDatabaseUri
                                                 if (!enable) {
+                                                    val previous = app.biometricStore.boundMethod(uriStr)
                                                     app.biometricStore.clearCredential(uriStr)
                                                     biometricRevState.value++
-                                                    Toast.makeText(this@MainActivity, "已关闭指纹解锁", Toast.LENGTH_SHORT).show()
+                                                    Toast.makeText(
+                                                        this@MainActivity,
+                                                        "已关闭${previous.displayName}解锁",
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
                                                 } else {
                                                     val master = app.vaultRepository.currentMasterPassword
                                                     if (master.isNullOrEmpty()) {
@@ -501,9 +515,13 @@ class MainActivity : FragmentActivity() {
                                                             activity = this@MainActivity,
                                                             databaseUri = uriStr,
                                                             masterPassword = master,
-                                                            onSuccess = {
+                                                            onSuccess = { enrolledMethod ->
                                                                 biometricRevState.value++
-                                                                Toast.makeText(this@MainActivity, "指纹解锁绑定成功", Toast.LENGTH_SHORT).show()
+                                                                Toast.makeText(
+                                                                    this@MainActivity,
+                                                                    "${enrolledMethod.displayName}解锁绑定成功",
+                                                                    Toast.LENGTH_SHORT,
+                                                                ).show()
                                                             },
                                                             onError = { msg ->
                                                                 Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
@@ -558,6 +576,11 @@ class MainActivity : FragmentActivity() {
         val locked = app.vaultRepository.checkAutoLockIfExpired()
         app.vaultRepository.touchActivity()
         refreshAutofillStatus()
+        val currentMethod = app.biometricStore.availableMethod()
+        if (lastQuickUnlockMethod != null && lastQuickUnlockMethod != currentMethod) {
+            biometricRevState.value++
+        }
+        lastQuickUnlockMethod = currentMethod
         if (!locked && app.vaultRepository.isUnlocked) {
             kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
                 app.vaultRepository.refreshFromCloudIfChanged(manual = false)

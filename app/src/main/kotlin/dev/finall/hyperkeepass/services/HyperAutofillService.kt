@@ -23,6 +23,7 @@ import dev.finall.hyperkeepass.HyperKeePassApp
 import dev.finall.hyperkeepass.ui.MainActivity
 import dev.finall.hyperkeepass.vault.ClipboardHelper
 import dev.finall.hyperkeepass.vault.EntryDraft
+import dev.finall.hyperkeepass.vault.QuickUnlockMethod
 import dev.finall.hyperkeepass.vault.TotpEngine
 import dev.finall.hyperkeepass.vault.VaultEntry
 import kotlinx.coroutines.CoroutineScope
@@ -63,12 +64,18 @@ class HyperAutofillService : AutofillService() {
         val inlineRequest = request.inlineSuggestionsRequest
 
         if (!app.vaultRepository.isUnlocked) {
+            val unlockHint = when (app.biometricStore.boundMethod(app.settings.current.lastDatabaseUri)) {
+                QuickUnlockMethod.BIOMETRIC -> "点击指纹解锁"
+                QuickUnlockMethod.DEVICE_CREDENTIAL -> "点击锁屏密码解锁"
+                QuickUnlockMethod.NONE -> "点击解锁"
+            }
             callback.onSuccess(
                 buildLockedFillResponse(
                     context = this,
                     parsed = parsed,
                     targetIds = targetIds,
                     inlineRequest = inlineRequest,
+                    fallbackSubtitle = unlockHint,
                 ),
             )
             return
@@ -122,6 +129,7 @@ class HyperAutofillService : AutofillService() {
             parsed: ParsedAutofillFields,
             targetIds: List<AutofillId>,
             inlineRequest: InlineSuggestionsRequest?,
+            fallbackSubtitle: String = "点击解锁",
         ): FillResponse {
             val inlineToken = AutofillInlineRequestCache.put(inlineRequest)
             val unlockSpec = AutofillPresentations.specForSlot(inlineRequest, 0)
@@ -139,7 +147,7 @@ class HyperAutofillService : AutofillService() {
             val presentations = AutofillPresentations.buildPresentations(
                 context = context,
                 title = "解锁 HyperPass 自动填充",
-                subtitle = parsed.webDomain ?: parsed.packageName ?: "点击指纹解锁",
+                subtitle = parsed.webDomain ?: parsed.packageName ?: fallbackSubtitle,
                 inlineSpec = unlockSpec,
                 attribution = unlockSpec?.let {
                     createInlineAttributionPendingIntent(context, REQUEST_CODE_INLINE_ATTRIBUTION_BASE)

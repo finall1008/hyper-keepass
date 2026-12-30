@@ -14,6 +14,7 @@ import com.aritxonly.teak.common.settings.TeakSettingsPage
 import com.aritxonly.teak.common.settings.TeakSettingsSwitchRow
 import com.aritxonly.teak.common.settings.TeakSettingsValueRow
 import dev.finall.hyperkeepass.ui.PassColors
+import dev.finall.hyperkeepass.vault.QuickUnlockMethod
 import dev.finall.hyperkeepass.vault.UserPrefs
 
 @Composable
@@ -23,8 +24,8 @@ fun SettingsScreen(
     oneDriveEmail: String,
     oneDriveConnected: Boolean,
     oneDriveDeviceCode: String?,
-    biometricAvailable: Boolean,
-    hasBiometricBound: Boolean,
+    availableUnlockMethod: QuickUnlockMethod,
+    boundUnlockMethod: QuickUnlockMethod,
     isAutofillEnabled: Boolean,
     onBack: () -> Unit,
     onConnectOneDrive: () -> Unit,
@@ -47,6 +48,18 @@ fun SettingsScreen(
     val clipLabels = listOf("10 秒", "20 秒", "30 秒", "60 秒", "不自动清空")
     val themeLabels = listOf("跟随系统", "浅色模式", "深色模式")
 
+    val displayMethod = if (boundUnlockMethod.isAvailable) boundUnlockMethod else availableUnlockMethod
+    val securityCardTitle = when (displayMethod) {
+        QuickUnlockMethod.BIOMETRIC -> "安全与指纹"
+        QuickUnlockMethod.DEVICE_CREDENTIAL -> "安全与锁屏密码"
+        QuickUnlockMethod.NONE -> "安全与解锁"
+    }
+    val quickUnlockSwitchTitle = when (displayMethod) {
+        QuickUnlockMethod.BIOMETRIC -> "指纹一键解锁"
+        QuickUnlockMethod.DEVICE_CREDENTIAL -> "锁屏密码一键解锁"
+        QuickUnlockMethod.NONE -> "快速解锁（设备未设置指纹或锁屏密码）"
+    }
+
     TeakPageScaffold(
         title = "设置",
         onBack = onBack,
@@ -55,7 +68,7 @@ fun SettingsScreen(
     ) {
         TeakSettingsPage(
             title = "设置",
-            subtitle = "指纹安全、系统自动填充与通行密钥",
+            subtitle = "安全解锁、系统自动填充与通行密钥",
             pageState = pageState,
             contentPadding = PaddingValues(
                 start = TeakChromeDefaults.ContentHorizontalPadding,
@@ -65,11 +78,17 @@ fun SettingsScreen(
             ),
         ) {
             item(key = "sec_bio") {
-                TeakSettingsCard("安全与指纹") {
+                TeakSettingsCard(securityCardTitle) {
                     TeakSettingsSwitchRow(
-                        title = if (biometricAvailable) "指纹一键解锁" else "指纹一键解锁（设备未录入指纹）",
-                        checked = hasBiometricBound,
-                        onCheckedChange = { if (biometricAvailable) onToggleBiometric(it) },
+                        title = quickUnlockSwitchTitle,
+                        checked = boundUnlockMethod.isAvailable,
+                        onCheckedChange = { enable ->
+                            if (!enable && boundUnlockMethod.isAvailable) {
+                                onToggleBiometric(false)
+                            } else if (enable && availableUnlockMethod.isAvailable) {
+                                onToggleBiometric(true)
+                            }
+                        },
                     )
                     TeakSettingsDropdownRow(
                         title = "后台自动锁定",

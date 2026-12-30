@@ -45,6 +45,7 @@ import dev.finall.hyperkeepass.ui.components.Glyph
 import dev.finall.hyperkeepass.ui.components.HyperCard
 import dev.finall.hyperkeepass.ui.components.HyperPrimaryButton
 import dev.finall.hyperkeepass.ui.components.HyperSecondaryButton
+import dev.finall.hyperkeepass.vault.QuickUnlockMethod
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
@@ -54,8 +55,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 fun UnlockScreen(
     databaseName: String,
     databaseUri: String,
-    hasBiometricBound: Boolean,
-    biometricAvailable: Boolean,
+    boundUnlockMethod: QuickUnlockMethod,
+    availableUnlockMethod: QuickUnlockMethod,
     isUnlocking: Boolean,
     errorMessage: String?,
     oneDriveEmail: String = "",
@@ -69,8 +70,8 @@ fun UnlockScreen(
     val colors = MiuixTheme.colorScheme
     val passwordState = rememberTextFieldState()
     var showPassword by remember { mutableStateOf(false) }
-    var bindBiometric by remember(databaseUri, hasBiometricBound) {
-        mutableStateOf(biometricAvailable && !hasBiometricBound)
+    var bindBiometric by remember(databaseUri, boundUnlockMethod, availableUnlockMethod) {
+        mutableStateOf(availableUnlockMethod.isAvailable && !boundUnlockMethod.isAvailable)
     }
     var creatingNew by remember { mutableStateOf(false) }
     val newDbPasswordState = rememberTextFieldState()
@@ -81,10 +82,10 @@ fun UnlockScreen(
         passwordState.clearText()
     }
 
-    // Auto-trigger biometric once when returning to unlock screen with bound credential
+    // Auto-trigger quick unlock once when returning to unlock screen with bound credential
     var autoPrompted by remember(databaseUri) { mutableStateOf(false) }
-    LaunchedEffect(databaseUri, hasBiometricBound) {
-        if (databaseUri.isNotBlank() && hasBiometricBound && !autoPrompted) {
+    LaunchedEffect(databaseUri, boundUnlockMethod) {
+        if (databaseUri.isNotBlank() && boundUnlockMethod.isAvailable && !autoPrompted) {
             autoPrompted = true
             onUnlockWithBiometric()
         }
@@ -269,10 +270,14 @@ fun UnlockScreen(
             item(key = "unlock_card") {
                 HyperCard {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        if (hasBiometricBound && biometricAvailable) {
+                        if (boundUnlockMethod.isAvailable) {
                             HyperPrimaryButton(
-                                text = if (isUnlocking) "正在解锁..." else "指纹一键解锁",
-                                leadingIcon = PassIcons.Fingerprint,
+                                text = if (isUnlocking) "正在解锁..." else boundUnlockMethod.oneTapButtonLabel,
+                                leadingIcon = if (boundUnlockMethod == QuickUnlockMethod.BIOMETRIC) {
+                                    PassIcons.Fingerprint
+                                } else {
+                                    PassIcons.Lock
+                                },
                                 enabled = !isUnlocking,
                                 onClick = onUnlockWithBiometric,
                                 modifier = Modifier.fillMaxWidth(),
@@ -311,9 +316,17 @@ fun UnlockScreen(
                             modifier = Modifier.fillMaxWidth(),
                         )
 
-                        if (biometricAvailable) {
+                        if (availableUnlockMethod.isAvailable) {
+                            val switchTitle = when {
+                                boundUnlockMethod == availableUnlockMethod ->
+                                    "解锁后更新${availableUnlockMethod.displayName}绑定"
+                                boundUnlockMethod.isAvailable ->
+                                    "解锁后切换为${availableUnlockMethod.displayName}绑定"
+                                else ->
+                                    "解锁后自动绑定${availableUnlockMethod.displayName}"
+                            }
                             TeakSettingsSwitchRow(
-                                title = if (hasBiometricBound) "解锁后更新指纹绑定" else "解锁后自动绑定指纹",
+                                title = switchTitle,
                                 checked = bindBiometric,
                                 onCheckedChange = { bindBiometric = it },
                             )

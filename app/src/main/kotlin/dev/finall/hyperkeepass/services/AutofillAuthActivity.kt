@@ -62,6 +62,7 @@ import dev.finall.hyperkeepass.ui.components.HyperPrimaryButton
 import dev.finall.hyperkeepass.ui.components.HyperSearchInput
 import dev.finall.hyperkeepass.ui.components.HyperSecondaryButton
 import dev.finall.hyperkeepass.vault.ClipboardHelper
+import dev.finall.hyperkeepass.vault.QuickUnlockMethod
 import dev.finall.hyperkeepass.vault.TotpEngine
 import dev.finall.hyperkeepass.vault.VaultEntry
 import dev.finall.hyperkeepass.vault.VaultState
@@ -132,12 +133,15 @@ class AutofillAuthActivity : FragmentActivity() {
             HyperKeePassTheme(themeMode = prefs.themeMode, transparentWindow = true) {
                 when (val vs = vaultState) {
                     VaultState.Locked -> {
-                        val hasBio = remember(prefs.lastDatabaseUri) {
-                            prefs.lastDatabaseUri.isNotBlank() &&
-                                app.biometricStore.hasBoundCredential(prefs.lastDatabaseUri) &&
-                                app.biometricStore.isBiometricAvailable()
+                        val boundMethod = remember(prefs.lastDatabaseUri) {
+                            if (prefs.lastDatabaseUri.isBlank()) {
+                                QuickUnlockMethod.NONE
+                            } else {
+                                app.biometricStore.boundMethod(prefs.lastDatabaseUri)
+                            }
                         }
-                        var showPasswordSheet by remember(hasBio) { mutableStateOf(!hasBio) }
+                        val hasQuickUnlock = boundMethod.isAvailable
+                        var showPasswordSheet by remember(hasQuickUnlock) { mutableStateOf(!hasQuickUnlock) }
                         var autoPrompted by remember(prefs.lastDatabaseUri) { mutableStateOf(false) }
 
                         fun triggerBiometric() {
@@ -151,7 +155,7 @@ class AutofillAuthActivity : FragmentActivity() {
                                 activity = this@AutofillAuthActivity,
                                 databaseUri = uriStr,
                                 title = "解锁 HyperPass 自动填充",
-                                subtitle = webDomain ?: targetPkg ?: "验证指纹以展开匹配账号",
+                                subtitle = webDomain ?: targetPkg ?: "验证${boundMethod.displayName}以展开匹配账号",
                                 onSuccess = { pwd ->
                                     isUnlocking = true
                                     errorMsg = null
@@ -159,7 +163,7 @@ class AutofillAuthActivity : FragmentActivity() {
                                         val res = app.vaultRepository.openDatabase(Uri.parse(uriStr), pwd)
                                         isUnlocking = false
                                         if (res.isFailure) {
-                                            errorMsg = "指纹解锁失败，请使用主密码"
+                                            errorMsg = "${boundMethod.displayName}解锁失败，请使用主密码"
                                             showPasswordSheet = true
                                         }
                                     }
@@ -170,7 +174,7 @@ class AutofillAuthActivity : FragmentActivity() {
                                 },
                                 onCancel = {
                                     if (showPasswordSheet) {
-                                        errorMsg = "已取消指纹解锁"
+                                        errorMsg = "已取消${boundMethod.displayName}解锁"
                                     } else {
                                         finishCanceled()
                                     }
@@ -182,8 +186,8 @@ class AutofillAuthActivity : FragmentActivity() {
                             )
                         }
 
-                        LaunchedEffect(prefs.lastDatabaseUri, hasBio) {
-                            if (hasBio && !autoPrompted) {
+                        LaunchedEffect(prefs.lastDatabaseUri, hasQuickUnlock) {
+                            if (hasQuickUnlock && !autoPrompted) {
                                 autoPrompted = true
                                 triggerBiometric()
                             }
@@ -215,7 +219,7 @@ class AutofillAuthActivity : FragmentActivity() {
                                 databaseName = prefs.lastDatabaseName,
                                 databaseUri = prefs.lastDatabaseUri,
                                 targetLabel = webDomain ?: targetPkg,
-                                hasBiometricBound = hasBio,
+                                boundUnlockMethod = boundMethod,
                                 isUnlocking = isUnlocking,
                                 errorMessage = errorMsg,
                                 onDismiss = { finishCanceled() },
@@ -394,7 +398,7 @@ private fun AutofillUnlockBottomSheet(
     databaseName: String,
     databaseUri: String,
     targetLabel: String?,
-    hasBiometricBound: Boolean,
+    boundUnlockMethod: QuickUnlockMethod,
     isUnlocking: Boolean,
     errorMessage: String?,
     onDismiss: () -> Unit,
@@ -404,6 +408,7 @@ private fun AutofillUnlockBottomSheet(
     val colors = MiuixTheme.colorScheme
     val passwordState = rememberTextFieldState()
     var showPassword by remember { mutableStateOf(false) }
+    val hasQuickUnlock = boundUnlockMethod.isAvailable
 
     CredentialBottomSheetContainer(onDismiss = onDismiss, allowDismiss = !isUnlocking) {
         SheetBrandTopBar(onDismiss = onDismiss, allowDismiss = !isUnlocking)
@@ -430,7 +435,7 @@ private fun AutofillUnlockBottomSheet(
                     modifier = Modifier.fillMaxWidth(),
                 )
             } else {
-                if (hasBiometricBound) {
+                if (hasQuickUnlock) {
                     Button(
                         onClick = onUnlockWithBiometric,
                         enabled = !isUnlocking,
@@ -446,9 +451,21 @@ private fun AutofillUnlockBottomSheet(
                             Spacer(Modifier.width(8.dp))
                             Text("正在解锁...", color = colors.onPrimary, fontWeight = FontWeight.Medium)
                         } else {
-                            Glyph(PassIcons.Fingerprint, colors.onPrimary, size = 18.dp)
+                            Glyph(
+                                icon = if (boundUnlockMethod == QuickUnlockMethod.BIOMETRIC) {
+                                    PassIcons.Fingerprint
+                                } else {
+                                    PassIcons.Lock
+                                },
+                                tint = colors.onPrimary,
+                                size = 18.dp,
+                            )
                             Spacer(Modifier.width(8.dp))
-                            Text("指纹验证解锁", color = colors.onPrimary, fontWeight = FontWeight.Medium)
+                            Text(
+                                text = boundUnlockMethod.verifyButtonLabel,
+                                color = colors.onPrimary,
+                                fontWeight = FontWeight.Medium,
+                            )
                         }
                     }
                     Spacer(Modifier.height(12.dp))
@@ -507,7 +524,7 @@ private fun AutofillUnlockBottomSheet(
                         enabled = !isUnlocking,
                         modifier = Modifier.weight(1f),
                     )
-                    if (hasBiometricBound) {
+                    if (hasQuickUnlock) {
                         HyperSecondaryButton(
                             text = if (isUnlocking) "解锁中..." else "解锁",
                             onClick = {
