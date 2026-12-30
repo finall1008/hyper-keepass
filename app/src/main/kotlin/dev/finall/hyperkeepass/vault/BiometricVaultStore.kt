@@ -146,6 +146,8 @@ class BiometricVaultStore(context: Context) {
         subtitle: String = "验证指纹以解锁",
         onSuccess: (String) -> Unit,
         onError: (String) -> Unit,
+        onCancel: (() -> Unit)? = null,
+        onUsePassword: (() -> Unit)? = null,
     ) {
         if (!isBiometricAvailable()) {
             onError("当前设备未开启生物识别")
@@ -195,12 +197,16 @@ class BiometricVaultStore(context: Context) {
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    if (errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
-                        errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON
-                    ) {
-                        onError("已取消指纹解锁")
-                    } else {
-                        onError(errString.toString())
+                    when (errorCode) {
+                        BiometricPrompt.ERROR_NEGATIVE_BUTTON -> {
+                            onUsePassword?.invoke() ?: onError("已取消指纹解锁")
+                        }
+                        BiometricPrompt.ERROR_USER_CANCELED,
+                        BiometricPrompt.ERROR_CANCELED,
+                        -> {
+                            onCancel?.invoke() ?: onError("已取消指纹解锁")
+                        }
+                        else -> onError(errString.toString())
                     }
                 }
             },

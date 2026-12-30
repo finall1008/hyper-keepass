@@ -2,10 +2,12 @@ package dev.finall.hyperkeepass.services
 
 import android.app.PendingIntent
 import android.app.assist.AssistStructure
+import android.content.Context
 import android.content.Intent
 import android.os.CancellationSignal
 import android.service.autofill.AutofillService
 import android.service.autofill.Dataset
+import android.service.autofill.Field
 import android.service.autofill.FillCallback
 import android.service.autofill.FillRequest
 import android.service.autofill.FillResponse
@@ -15,8 +17,10 @@ import android.service.autofill.SaveRequest
 import android.view.View
 import android.view.autofill.AutofillId
 import android.view.autofill.AutofillValue
-import android.widget.RemoteViews
+import android.view.inputmethod.InlineSuggestionsRequest
+import android.widget.inline.InlinePresentationSpec
 import dev.finall.hyperkeepass.HyperKeePassApp
+import dev.finall.hyperkeepass.ui.MainActivity
 import dev.finall.hyperkeepass.vault.ClipboardHelper
 import dev.finall.hyperkeepass.vault.EntryDraft
 import dev.finall.hyperkeepass.vault.TotpEngine
@@ -56,77 +60,28 @@ class HyperAutofillService : AutofillService() {
         val app = HyperKeePassApp.from(this)
         app.vaultRepository.checkAutoLockIfExpired()
 
-        val responseBuilder = FillResponse.Builder()
+        val inlineRequest = request.inlineSuggestionsRequest
 
         if (!app.vaultRepository.isUnlocked) {
-            val authIntent = Intent(this, AutofillAuthActivity::class.java).apply {
-                putExtra(AutofillAuthActivity.EXTRA_USERNAME_ID, parsed.usernameId)
-                putExtra(AutofillAuthActivity.EXTRA_PASSWORD_ID, parsed.passwordId)
-                putExtra(AutofillAuthActivity.EXTRA_WEB_DOMAIN, parsed.webDomain)
-                putExtra(AutofillAuthActivity.EXTRA_PACKAGE_NAME, parsed.packageName)
-            }
-            val pi = PendingIntent.getActivity(
-                this,
-                1001,
-                authIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+            callback.onSuccess(
+                buildLockedFillResponse(
+                    context = this,
+                    parsed = parsed,
+                    targetIds = targetIds,
+                    inlineRequest = inlineRequest,
+                ),
             )
-            val presentation = makePresentation("解锁 HyperPass 自动填充", parsed.webDomain ?: parsed.packageName ?: "点击指纹解锁")
-            responseBuilder.setAuthentication(targetIds.toTypedArray(), pi.intentSender, presentation)
-            callback.onSuccess(responseBuilder.build())
             return
         }
 
-        val matches = app.vaultRepository.findMatchingEntries(parsed.webDomain, parsed.packageName)
-        if (matches.isEmpty()) {
-            // Offer a picker / search button to select any entry from the unlocked vault
-            val pickIntent = Intent(this, AutofillAuthActivity::class.java).apply {
-                putExtra(AutofillAuthActivity.EXTRA_USERNAME_ID, parsed.usernameId)
-                putExtra(AutofillAuthActivity.EXTRA_PASSWORD_ID, parsed.passwordId)
-                putExtra(AutofillAuthActivity.EXTRA_WEB_DOMAIN, parsed.webDomain)
-                putExtra(AutofillAuthActivity.EXTRA_PACKAGE_NAME, parsed.packageName)
-            }
-            val pi = PendingIntent.getActivity(
-                this,
-                1002,
-                pickIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
-            )
-            val datasetBuilder = Dataset.Builder(
-                makePresentation("在 HyperPass 中选择账号", parsed.webDomain ?: "浏览密码库"),
-            )
-            parsed.usernameId?.let { datasetBuilder.setValue(it, null) }
-            parsed.passwordId?.let { datasetBuilder.setValue(it, null) }
-            datasetBuilder.setAuthentication(pi.intentSender)
-            responseBuilder.addDataset(datasetBuilder.build())
-        } else {
-            matches.take(6).forEach { entry ->
-                responseBuilder.addDataset(buildDataset(entry, parsed.usernameId, parsed.passwordId))
-            }
-            // Auto-copy TOTP of top match if configured
-            val top = matches.first()
-            if (app.settings.current.autoCopyTotpOnFill && top.totp != null) {
-                val code = TotpEngine.generate(top.totp)
-                ClipboardHelper.copySensitive(
-                    this,
-                    "OTP ${top.title}",
-                    code.code,
-                    app.settings.current.clipboardClearSeconds,
-                )
-            }
-        }
-
-        if (parsed.passwordId != null) {
-            val saveIds = listOfNotNull(parsed.usernameId, parsed.passwordId).toTypedArray()
-            val saveType = if (parsed.usernameId != null) {
-                SaveInfo.SAVE_DATA_TYPE_USERNAME or SaveInfo.SAVE_DATA_TYPE_PASSWORD
-            } else {
-                SaveInfo.SAVE_DATA_TYPE_PASSWORD
-            }
-            responseBuilder.setSaveInfo(SaveInfo.Builder(saveType, saveIds).build())
-        }
-
-        callback.onSuccess(responseBuilder.build())
+        callback.onSuccess(
+            buildUnlockedFillResponse(
+                context = this,
+                app = app,
+                parsed = parsed,
+                inlineRequest = inlineRequest,
+            ),
+        )
     }
 
     override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {
@@ -156,23 +111,211 @@ class HyperAutofillService : AutofillService() {
         }
     }
 
-    private fun buildDataset(entry: VaultEntry, userId: AutofillId?, passId: AutofillId?): Dataset {
-        val label = entry.title.ifBlank { entry.username.ifBlank { "HyperPass 账号" } }
-        val sub = entry.username.ifBlank { entry.url }
-        val builder = Dataset.Builder(makePresentation(label, sub))
-        userId?.let { builder.setValue(it, AutofillValue.forText(entry.username)) }
-        passId?.let { builder.setValue(it, AutofillValue.forText(entry.password)) }
-        return builder.build()
-    }
-
-    private fun makePresentation(title: String, subtitle: String): RemoteViews {
-        val rv = RemoteViews(packageName, android.R.layout.simple_list_item_2)
-        rv.setTextViewText(android.R.id.text1, title)
-        rv.setTextViewText(android.R.id.text2, subtitle)
-        return rv
-    }
-
     companion object {
+        private const val REQUEST_CODE_UNLOCK = 1001
+        private const val REQUEST_CODE_PICKER = 1002
+        private const val REQUEST_CODE_INLINE_ATTRIBUTION_BASE = 2000
+        private const val DATASET_ID_PICKER = "hyperpass_picker"
+
+        internal fun buildLockedFillResponse(
+            context: Context,
+            parsed: ParsedAutofillFields,
+            targetIds: List<AutofillId>,
+            inlineRequest: InlineSuggestionsRequest?,
+        ): FillResponse {
+            val inlineToken = AutofillInlineRequestCache.put(inlineRequest)
+            val unlockSpec = AutofillPresentations.specForSlot(inlineRequest, 0)
+            val pi = PendingIntent.getActivity(
+                context,
+                REQUEST_CODE_UNLOCK,
+                createAuthIntent(
+                    context = context,
+                    parsed = parsed,
+                    mode = AutofillAuthActivity.MODE_UNLOCK_RESPONSE,
+                    inlineRequestToken = inlineToken,
+                ),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+            )
+            val presentations = AutofillPresentations.buildPresentations(
+                context = context,
+                title = "解锁 HyperPass 自动填充",
+                subtitle = parsed.webDomain ?: parsed.packageName ?: "点击指纹解锁",
+                inlineSpec = unlockSpec,
+                attribution = unlockSpec?.let {
+                    createInlineAttributionPendingIntent(context, REQUEST_CODE_INLINE_ATTRIBUTION_BASE)
+                },
+            )
+            return FillResponse.Builder()
+                .setAuthentication(targetIds.toTypedArray(), pi.intentSender, presentations)
+                .build()
+        }
+
+        internal fun buildUnlockedFillResponse(
+            context: Context,
+            app: HyperKeePassApp,
+            parsed: ParsedAutofillFields,
+            inlineRequest: InlineSuggestionsRequest?,
+        ): FillResponse {
+            val responseBuilder = FillResponse.Builder()
+            val matches = app.vaultRepository.findMatchingEntries(parsed.webDomain, parsed.packageName)
+            val inlinePlan = InlineSlotPlanner.planMatched(
+                totalMatches = matches.size,
+                maxSuggestionCount = inlineRequest?.maxSuggestionCount ?: 0,
+                specCount = inlineRequest?.inlinePresentationSpecs?.size ?: 0,
+            )
+
+            if (inlinePlan.matchedDatasetCount > 0) {
+                matches.take(inlinePlan.matchedDatasetCount).forEachIndexed { index, entry ->
+                    val inlineSpec = if (index < inlinePlan.matchedInlineCount) {
+                        AutofillPresentations.specForSlot(inlineRequest, index)
+                    } else {
+                        null
+                    }
+                    responseBuilder.addDataset(
+                        buildDataset(
+                            context = context,
+                            entry = entry,
+                            userId = parsed.usernameId,
+                            passId = parsed.passwordId,
+                            inlineSpec = inlineSpec,
+                            attributionRequestCode = REQUEST_CODE_INLINE_ATTRIBUTION_BASE + index,
+                        ),
+                    )
+                }
+                val top = matches.first()
+                if (app.settings.current.autoCopyTotpOnFill && top.totp != null) {
+                    val code = TotpEngine.generate(top.totp)
+                    ClipboardHelper.copySensitive(
+                        context,
+                        "OTP ${top.title}",
+                        code.code,
+                        app.settings.current.clipboardClearSeconds,
+                    )
+                }
+            }
+
+            if (inlinePlan.includePickerDataset) {
+                val pickerSlot = inlinePlan.pickerInlineSlotIndex
+                val pickerSpec = pickerSlot?.let { AutofillPresentations.specForSlot(inlineRequest, it) }
+                val pickerSubtitle = if (inlinePlan.matchedDatasetCount == 0) {
+                    parsed.webDomain ?: parsed.packageName ?: "浏览密码库"
+                } else {
+                    "浏览密码库"
+                }
+                responseBuilder.addDataset(
+                    buildPickerDataset(
+                        context = context,
+                        parsed = parsed,
+                        subtitle = pickerSubtitle,
+                        inlineSpec = pickerSpec,
+                        attributionRequestCode = REQUEST_CODE_INLINE_ATTRIBUTION_BASE + (pickerSlot ?: InlineSlotPlanner.MAX_MATCHED_DATASETS),
+                    ),
+                )
+            }
+
+            if (parsed.passwordId != null) {
+                val saveIds = listOfNotNull(parsed.usernameId, parsed.passwordId).toTypedArray()
+                val saveType = if (parsed.usernameId != null) {
+                    SaveInfo.SAVE_DATA_TYPE_USERNAME or SaveInfo.SAVE_DATA_TYPE_PASSWORD
+                } else {
+                    SaveInfo.SAVE_DATA_TYPE_PASSWORD
+                }
+                responseBuilder.setSaveInfo(SaveInfo.Builder(saveType, saveIds).build())
+            }
+
+            return responseBuilder.build()
+        }
+
+        private fun buildDataset(
+            context: Context,
+            entry: VaultEntry,
+            userId: AutofillId?,
+            passId: AutofillId?,
+            inlineSpec: InlinePresentationSpec?,
+            attributionRequestCode: Int,
+        ): Dataset {
+            val (label, sub) = AutofillPresentations.formatEntryLabels(entry)
+            val presentations = AutofillPresentations.buildPresentations(
+                context = context,
+                title = label,
+                subtitle = sub,
+                inlineSpec = inlineSpec,
+                attribution = inlineSpec?.let { createInlineAttributionPendingIntent(context, attributionRequestCode) },
+            )
+            val builder = Dataset.Builder(presentations)
+                .setId(entry.id.toString())
+            userId?.let {
+                builder.setField(it, Field.Builder().setValue(AutofillValue.forText(entry.username)).build())
+            }
+            passId?.let {
+                builder.setField(it, Field.Builder().setValue(AutofillValue.forText(entry.password)).build())
+            }
+            return builder.build()
+        }
+
+        private fun buildPickerDataset(
+            context: Context,
+            parsed: ParsedAutofillFields,
+            subtitle: String,
+            inlineSpec: InlinePresentationSpec?,
+            attributionRequestCode: Int,
+        ): Dataset {
+            val pi = PendingIntent.getActivity(
+                context,
+                REQUEST_CODE_PICKER,
+                createAuthIntent(
+                    context = context,
+                    parsed = parsed,
+                    mode = AutofillAuthActivity.MODE_PICK_DATASET,
+                    inlineRequestToken = null,
+                ),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+            )
+            val presentations = AutofillPresentations.buildPresentations(
+                context = context,
+                title = "在 HyperPass 中选择账号",
+                subtitle = subtitle,
+                inlineSpec = inlineSpec,
+                attribution = inlineSpec?.let { createInlineAttributionPendingIntent(context, attributionRequestCode) },
+            )
+            val emptyField = Field.Builder().build()
+            val builder = Dataset.Builder(presentations)
+                .setId(DATASET_ID_PICKER)
+            parsed.usernameId?.let { builder.setField(it, emptyField) }
+            parsed.passwordId?.let { builder.setField(it, emptyField) }
+            builder.setAuthentication(pi.intentSender)
+            return builder.build()
+        }
+
+        private fun createAuthIntent(
+            context: Context,
+            parsed: ParsedAutofillFields,
+            mode: String,
+            inlineRequestToken: String?,
+        ): Intent =
+            Intent(context, AutofillAuthActivity::class.java).apply {
+                putExtra(AutofillAuthActivity.EXTRA_USERNAME_ID, parsed.usernameId)
+                putExtra(AutofillAuthActivity.EXTRA_PASSWORD_ID, parsed.passwordId)
+                putExtra(AutofillAuthActivity.EXTRA_WEB_DOMAIN, parsed.webDomain)
+                putExtra(AutofillAuthActivity.EXTRA_PACKAGE_NAME, parsed.packageName)
+                putExtra(AutofillAuthActivity.EXTRA_AUTH_MODE, mode)
+                if (inlineRequestToken != null) {
+                    putExtra(AutofillAuthActivity.EXTRA_INLINE_REQUEST_TOKEN, inlineRequestToken)
+                }
+            }
+
+        private fun createInlineAttributionPendingIntent(context: Context, requestCode: Int): PendingIntent {
+            val intent = Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            return PendingIntent.getActivity(
+                context,
+                requestCode,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
+
         fun parseStructure(structure: AssistStructure): ParsedAutofillFields {
             var usernameId: AutofillId? = null
             var passwordId: AutofillId? = null

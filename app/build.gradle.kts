@@ -17,8 +17,8 @@ android {
         applicationId = "dev.finall.hyperkeepass"
         minSdk = 33
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
     }
 
     buildTypes {
@@ -67,6 +67,7 @@ dependencies {
     implementation(libs.androidx.fragment.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.biometric)
+    implementation(libs.androidx.autofill)
     implementation(libs.androidx.credentials)
     implementation(libs.coroutines.android)
     implementation(libs.serialization.json)

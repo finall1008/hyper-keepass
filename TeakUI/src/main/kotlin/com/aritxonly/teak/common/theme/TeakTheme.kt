@@ -60,6 +60,7 @@ fun TeakTheme(
     fontScale: Float = 1f,
     hapticsEnabled: Boolean = true,
     predictiveBackEnabled: Boolean = false,
+    transparentWindow: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -68,7 +69,7 @@ fun TeakTheme(
         while (owner is android.content.ContextWrapper && owner !is android.app.Activity) owner = owner.baseContext
         owner as? android.app.Activity
     }
-    androidx.compose.runtime.DisposableEffect(activity, materialColors.background) {
+    androidx.compose.runtime.DisposableEffect(activity, materialColors.background, transparentWindow) {
         activity?.window?.let { window ->
             androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
             if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
@@ -77,7 +78,8 @@ fun TeakTheme(
                     layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
                 }
             }
-            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(materialColors.background.toArgb()))
+            val bgColor = if (transparentWindow) android.graphics.Color.TRANSPARENT else materialColors.background.toArgb()
+            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(bgColor))
         }
         onDispose { }
     }

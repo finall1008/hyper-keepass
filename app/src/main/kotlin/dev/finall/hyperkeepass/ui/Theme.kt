@@ -81,6 +81,7 @@ private fun passDarkColors() = miuixDark(
 @Composable
 fun HyperKeePassTheme(
     themeMode: Int = 0, // 0 = system, 1 = light, 2 = dark
+    transparentWindow: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val dark = when (themeMode) {
@@ -112,6 +113,7 @@ fun HyperKeePassTheme(
         materialColors = material,
         blurEnabled = true,
         refractionEnabled = true,
+        transparentWindow = transparentWindow,
     ) {
         SyncSystemBars(darkTheme = dark)
         content()

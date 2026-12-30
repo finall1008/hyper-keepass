@@ -6,50 +6,82 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.service.autofill.Dataset
+import android.service.autofill.Field
 import android.view.autofill.AutofillId
 import android.view.autofill.AutofillManager
 import android.view.autofill.AutofillValue
-import android.widget.RemoteViews
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.OutputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
-import com.aritxonly.teak.common.chrome.TeakChromeDefaults
-import com.aritxonly.teak.common.chrome.TeakLargeTitle
-import com.aritxonly.teak.common.chrome.TeakPageScaffold
-import com.aritxonly.teak.common.chrome.TrackTeakPageScroll
-import com.aritxonly.teak.common.chrome.rememberTeakPageScrollState
 import dev.finall.hyperkeepass.HyperKeePassApp
 import dev.finall.hyperkeepass.ui.HyperKeePassTheme
+import dev.finall.hyperkeepass.ui.PassColors
+import dev.finall.hyperkeepass.ui.PassIcons
+import dev.finall.hyperkeepass.ui.components.EntryAvatar
+import dev.finall.hyperkeepass.ui.components.Glyph
+import dev.finall.hyperkeepass.ui.components.HyperPrimaryButton
 import dev.finall.hyperkeepass.ui.components.HyperSearchInput
-import dev.finall.hyperkeepass.ui.components.SectionHeader
-import dev.finall.hyperkeepass.ui.components.VaultEntryCard
-import dev.finall.hyperkeepass.ui.screens.UnlockScreen
+import dev.finall.hyperkeepass.ui.components.HyperSecondaryButton
 import dev.finall.hyperkeepass.vault.ClipboardHelper
 import dev.finall.hyperkeepass.vault.TotpEngine
 import dev.finall.hyperkeepass.vault.VaultEntry
 import dev.finall.hyperkeepass.vault.VaultState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
+import top.yukonga.miuix.kmp.basic.Surface
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.basic.ArrowRight
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 class AutofillAuthActivity : FragmentActivity() {
 
@@ -57,8 +89,15 @@ class AutofillAuthActivity : FragmentActivity() {
     private var passwordId: AutofillId? = null
     private var webDomain: String? = null
     private var targetPkg: String? = null
+    private var authMode: String = MODE_PICK_DATASET
+    private var inlineRequestToken: String? = null
+    private var completed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        }
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
@@ -66,8 +105,22 @@ class AutofillAuthActivity : FragmentActivity() {
         passwordId = getParcelableExtraCompat(EXTRA_PASSWORD_ID)
         webDomain = intent.getStringExtra(EXTRA_WEB_DOMAIN)
         targetPkg = intent.getStringExtra(EXTRA_PACKAGE_NAME)
+        authMode = intent.getStringExtra(EXTRA_AUTH_MODE) ?: MODE_PICK_DATASET
+        inlineRequestToken = intent.getStringExtra(EXTRA_INLINE_REQUEST_TOKEN)
+
+        if (usernameId == null && passwordId == null) {
+            finishCanceled()
+            return
+        }
 
         val app = HyperKeePassApp.from(this)
+        app.vaultRepository.checkAutoLockIfExpired()
+
+        // Fast path: vault already unlocked when response-level auth was invoked
+        if (authMode == MODE_UNLOCK_RESPONSE && app.vaultRepository.isUnlocked) {
+            returnUnlockedFillResponse(app)
+            return
+        }
 
         setContent {
             val prefs by app.settings.state.collectAsState()
@@ -76,136 +129,133 @@ class AutofillAuthActivity : FragmentActivity() {
             var isUnlocking by remember { mutableStateOf(false) }
             var errorMsg by remember { mutableStateOf<String?>(null) }
 
-            HyperKeePassTheme(themeMode = prefs.themeMode) {
+            HyperKeePassTheme(themeMode = prefs.themeMode, transparentWindow = true) {
                 when (val vs = vaultState) {
                     VaultState.Locked -> {
-                        UnlockScreen(
-                            databaseName = prefs.lastDatabaseName,
-                            databaseUri = prefs.lastDatabaseUri,
-                            hasBiometricBound = app.biometricStore.hasBoundCredential(prefs.lastDatabaseUri),
-                            biometricAvailable = app.biometricStore.isBiometricAvailable(),
-                            isUnlocking = isUnlocking,
-                            errorMessage = errorMsg,
-                            onPickDatabase = { finishCanceled() },
-                            onCreateDatabase = { finishCanceled() },
-                            onUnlockWithPassword = { pwd, bindBio ->
-                                val uriStr = prefs.lastDatabaseUri
-                                if (uriStr.isBlank()) return@UnlockScreen
-                                isUnlocking = true
-                                errorMsg = null
-                                scope.launch {
-                                    val res = app.vaultRepository.openDatabase(Uri.parse(uriStr), pwd)
-                                    isUnlocking = false
-                                    if (res.isSuccess) {
-                                        if (bindBio) {
-                                            app.biometricStore.enrollBiometric(
-                                                activity = this@AutofillAuthActivity,
-                                                databaseUri = uriStr,
-                                                masterPassword = pwd,
-                                                onSuccess = {},
-                                                onError = {},
-                                            )
+                        val hasBio = remember(prefs.lastDatabaseUri) {
+                            prefs.lastDatabaseUri.isNotBlank() &&
+                                app.biometricStore.hasBoundCredential(prefs.lastDatabaseUri) &&
+                                app.biometricStore.isBiometricAvailable()
+                        }
+                        var showPasswordSheet by remember(hasBio) { mutableStateOf(!hasBio) }
+                        var autoPrompted by remember(prefs.lastDatabaseUri) { mutableStateOf(false) }
+
+                        fun triggerBiometric() {
+                            val uriStr = prefs.lastDatabaseUri
+                            if (uriStr.isBlank()) {
+                                showPasswordSheet = true
+                                return
+                            }
+                            errorMsg = null
+                            app.biometricStore.decryptPassword(
+                                activity = this@AutofillAuthActivity,
+                                databaseUri = uriStr,
+                                title = "解锁 HyperPass 自动填充",
+                                subtitle = webDomain ?: targetPkg ?: "验证指纹以展开匹配账号",
+                                onSuccess = { pwd ->
+                                    isUnlocking = true
+                                    errorMsg = null
+                                    scope.launch {
+                                        val res = app.vaultRepository.openDatabase(Uri.parse(uriStr), pwd)
+                                        isUnlocking = false
+                                        if (res.isFailure) {
+                                            errorMsg = "指纹解锁失败，请使用主密码"
+                                            showPasswordSheet = true
                                         }
-                                    } else {
-                                        errorMsg = "主密码错误或无法打开密码库"
                                     }
+                                },
+                                onError = { msg ->
+                                    errorMsg = msg
+                                    showPasswordSheet = true
+                                },
+                                onCancel = {
+                                    if (showPasswordSheet) {
+                                        errorMsg = "已取消指纹解锁"
+                                    } else {
+                                        finishCanceled()
+                                    }
+                                },
+                                onUsePassword = {
+                                    errorMsg = null
+                                    showPasswordSheet = true
+                                },
+                            )
+                        }
+
+                        LaunchedEffect(prefs.lastDatabaseUri, hasBio) {
+                            if (hasBio && !autoPrompted) {
+                                autoPrompted = true
+                                triggerBiometric()
+                            }
+                        }
+
+                        if (!showPasswordSheet) {
+                            var showProgressPill by remember { mutableStateOf(false) }
+                            LaunchedEffect(isUnlocking) {
+                                if (isUnlocking) {
+                                    delay(200)
+                                    showProgressPill = true
+                                } else {
+                                    showProgressPill = false
                                 }
-                            },
-                            onUnlockWithBiometric = {
-                                val uriStr = prefs.lastDatabaseUri
-                                if (uriStr.isBlank()) return@UnlockScreen
-                                app.biometricStore.decryptPassword(
-                                    activity = this@AutofillAuthActivity,
-                                    databaseUri = uriStr,
-                                    onSuccess = { pwd ->
-                                        isUnlocking = true
-                                        errorMsg = null
-                                        scope.launch {
-                                            val res = app.vaultRepository.openDatabase(Uri.parse(uriStr), pwd)
-                                            isUnlocking = false
-                                            if (res.isFailure) errorMsg = "指纹解锁失败，请用主密码"
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .navigationBarsPadding()
+                                    .padding(bottom = 28.dp),
+                                contentAlignment = Alignment.BottomCenter,
+                            ) {
+                                if (showProgressPill) {
+                                    UnlockingStatusPill()
+                                }
+                            }
+                        } else {
+                            AutofillUnlockBottomSheet(
+                                databaseName = prefs.lastDatabaseName,
+                                databaseUri = prefs.lastDatabaseUri,
+                                targetLabel = webDomain ?: targetPkg,
+                                hasBiometricBound = hasBio,
+                                isUnlocking = isUnlocking,
+                                errorMessage = errorMsg,
+                                onDismiss = { finishCanceled() },
+                                onUnlockWithBiometric = { triggerBiometric() },
+                                onUnlockWithPassword = { pwd ->
+                                    val uriStr = prefs.lastDatabaseUri
+                                    if (uriStr.isBlank()) return@AutofillUnlockBottomSheet
+                                    isUnlocking = true
+                                    errorMsg = null
+                                    scope.launch {
+                                        val res = app.vaultRepository.openDatabase(Uri.parse(uriStr), pwd)
+                                        isUnlocking = false
+                                        if (res.isFailure) {
+                                            errorMsg = "主密码错误，请重试"
                                         }
-                                    },
-                                    onError = { msg -> errorMsg = msg },
-                                )
-                            },
-                        )
+                                    }
+                                },
+                            )
+                        }
                     }
 
                     is VaultState.Unlocked -> {
-                        var query by remember { mutableStateOf(webDomain?.substringBefore('.') ?: "") }
-                        val matched = remember(vs.snapshot.entries, webDomain, targetPkg) {
-                            app.vaultRepository.findMatchingEntries(webDomain, targetPkg)
-                        }
-                        val allFiltered = remember(vs.snapshot.entries, query) {
-                            val q = query.trim().lowercase()
-                            if (q.isEmpty()) vs.snapshot.entries
-                            else vs.snapshot.entries.filter {
-                                it.title.lowercase().contains(q) ||
-                                    it.username.lowercase().contains(q) ||
-                                    it.url.lowercase().contains(q)
+                        if (authMode == MODE_UNLOCK_RESPONSE) {
+                            LaunchedEffect(Unit) {
+                                returnUnlockedFillResponse(app)
                             }
-                        }
-                        val pageState = rememberTeakPageScrollState()
-                        val listState = rememberLazyListState()
-                        val focusManager = LocalFocusManager.current
-
-                        TeakPageScaffold(
-                            title = "选择要填充的账号",
-                            onBack = { finishCanceled() },
-                            showBackButton = true,
-                            pageState = pageState,
-                        ) {
-                            TrackTeakPageScroll(listState, pageState)
-                            LazyColumn(
-                                state = listState,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .imePadding(),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                                contentPadding = PaddingValues(
-                                    top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() +
-                                        TeakChromeDefaults.ContentTopPadding,
-                                    bottom = 48.dp,
-                                ),
-                            ) {
-                                item(key = "title") {
-                                    TeakLargeTitle(
-                                        title = "选择要填充的账号",
-                                        subtitle = webDomain ?: targetPkg ?: "浏览密码库",
-                                        pageState = pageState,
-                                        modifier = Modifier.padding(horizontal = TeakChromeDefaults.ContentHorizontalPadding),
-                                    )
-                                }
-                                item(key = "q") {
-                                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                                        HyperSearchInput(
-                                            query = query,
-                                            onQueryChange = { query = it },
-                                            onSearch = { focusManager.clearFocus() },
-                                            label = "搜索账号",
-                                        )
-                                    }
-                                }
-                                if (matched.isNotEmpty() && query.isBlank()) {
-                                    item(key = "h_m") { SectionHeader("推荐匹配", "${matched.size} 项") }
-                                    items(matched, key = { "m_${it.id}" }) { entry ->
-                                        VaultEntryCard(
-                                            entry = entry,
-                                            onClick = { returnDataset(entry, app) },
-                                            onQuickCopy = { returnDataset(entry, app) },
-                                        )
-                                    }
-                                }
-                                item(key = "h_a") { SectionHeader("全部条目", "${allFiltered.size} 项") }
-                                items(allFiltered, key = { it.id }) { entry ->
-                                    VaultEntryCard(
-                                        entry = entry,
-                                        onClick = { returnDataset(entry, app) },
-                                        onQuickCopy = { returnDataset(entry, app) },
-                                    )
-                                }
+                        } else {
+                            val matched = remember(vs.snapshot.entries, webDomain, targetPkg) {
+                                app.vaultRepository.findMatchingEntries(webDomain, targetPkg)
                             }
+                            val allEntries = remember(vs.snapshot.entries) {
+                                vs.snapshot.entries.filter { it.username.isNotBlank() || it.password.isNotBlank() }
+                            }
+                            AutofillPickerBottomSheet(
+                                subtitle = webDomain ?: targetPkg ?: "密码库「${vs.snapshot.databaseName}」",
+                                matched = matched,
+                                allEntries = allEntries,
+                                onSelect = { returnDataset(it, app) },
+                                onDismiss = { finishCanceled() },
+                            )
                         }
                     }
                 }
@@ -213,18 +263,68 @@ class AutofillAuthActivity : FragmentActivity() {
         }
     }
 
+    override fun onDestroy() {
+        if (!isChangingConfigurations && !completed) {
+            AutofillInlineRequestCache.remove(inlineRequestToken)
+        }
+        super.onDestroy()
+    }
+
+    private fun returnUnlockedFillResponse(app: HyperKeePassApp) {
+        if (completed) return
+        if (usernameId == null && passwordId == null) {
+            finishCanceled()
+            return
+        }
+        completed = true
+        val inlineRequest = AutofillInlineRequestCache.remove(inlineRequestToken)
+        val parsed = ParsedAutofillFields(
+            usernameId = usernameId,
+            passwordId = passwordId,
+            webDomain = webDomain,
+            packageName = targetPkg,
+            usernameValue = null,
+            passwordValue = null,
+        )
+        val response = HyperAutofillService.buildUnlockedFillResponse(
+            context = this,
+            app = app,
+            parsed = parsed,
+            inlineRequest = inlineRequest,
+        )
+        val reply = Intent().apply {
+            putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, response)
+        }
+        setResult(Activity.RESULT_OK, reply)
+        finish()
+    }
+
     private fun returnDataset(entry: VaultEntry, app: HyperKeePassApp) {
+        if (completed) return
+        if (usernameId == null && passwordId == null) {
+            finishCanceled()
+            return
+        }
+        completed = true
+        AutofillInlineRequestCache.remove(inlineRequestToken)
         if (app.settings.current.autoCopyTotpOnFill && entry.totp != null) {
             val code = TotpEngine.generate(entry.totp)
             ClipboardHelper.copySensitive(this, "OTP ${entry.title}", code.code, app.settings.current.clipboardClearSeconds)
         }
-        val rv = RemoteViews(packageName, android.R.layout.simple_list_item_2).apply {
-            setTextViewText(android.R.id.text1, entry.title.ifBlank { entry.username })
-            setTextViewText(android.R.id.text2, entry.username)
+        val (label, subtitle) = AutofillPresentations.formatEntryLabels(entry)
+        val presentations = AutofillPresentations.buildPresentations(
+            context = this,
+            title = label,
+            subtitle = subtitle,
+        )
+        val builder = Dataset.Builder(presentations)
+            .setId(entry.id.toString())
+        usernameId?.let {
+            builder.setField(it, Field.Builder().setValue(AutofillValue.forText(entry.username)).build())
         }
-        val builder = Dataset.Builder(rv)
-        usernameId?.let { builder.setValue(it, AutofillValue.forText(entry.username)) }
-        passwordId?.let { builder.setValue(it, AutofillValue.forText(entry.password)) }
+        passwordId?.let {
+            builder.setField(it, Field.Builder().setValue(AutofillValue.forText(entry.password)).build())
+        }
 
         val reply = Intent().apply {
             putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, builder.build())
@@ -234,6 +334,9 @@ class AutofillAuthActivity : FragmentActivity() {
     }
 
     private fun finishCanceled() {
+        if (completed) return
+        completed = true
+        AutofillInlineRequestCache.remove(inlineRequestToken)
         setResult(Activity.RESULT_CANCELED)
         finish()
     }
@@ -251,5 +354,293 @@ class AutofillAuthActivity : FragmentActivity() {
         const val EXTRA_PASSWORD_ID = "extra_password_id"
         const val EXTRA_WEB_DOMAIN = "extra_web_domain"
         const val EXTRA_PACKAGE_NAME = "extra_package_name"
+        const val EXTRA_AUTH_MODE = "extra_auth_mode"
+        const val EXTRA_INLINE_REQUEST_TOKEN = "extra_inline_request_token"
+
+        const val MODE_UNLOCK_RESPONSE = "unlock_response"
+        const val MODE_PICK_DATASET = "pick_dataset"
+    }
+}
+
+@Composable
+private fun UnlockingStatusPill() {
+    val colors = MiuixTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = colors.surfaceContainer,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            InfiniteProgressIndicator(
+                color = colors.primary,
+                size = 16.dp,
+                strokeWidth = 2.dp,
+            )
+            Text(
+                text = "正在解锁密码库...",
+                style = MiuixTheme.textStyles.body2,
+                color = colors.onSurface,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AutofillUnlockBottomSheet(
+    databaseName: String,
+    databaseUri: String,
+    targetLabel: String?,
+    hasBiometricBound: Boolean,
+    isUnlocking: Boolean,
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+    onUnlockWithBiometric: () -> Unit,
+    onUnlockWithPassword: (String) -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    val passwordState = rememberTextFieldState()
+    var showPassword by remember { mutableStateOf(false) }
+
+    CredentialBottomSheetContainer(onDismiss = onDismiss, allowDismiss = !isUnlocking) {
+        SheetBrandTopBar(onDismiss = onDismiss, allowDismiss = !isUnlocking)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+        ) {
+            SheetHeroHeader(
+                icon = PassIcons.Lock,
+                iconTint = colors.primary,
+                title = "解锁 HyperPass",
+                subtitle = when {
+                    databaseUri.isBlank() -> "尚未配置 KeePass 密码库，请先打开 HyperPass 应用选择密码库"
+                    !targetLabel.isNullOrBlank() -> "解锁「${databaseName.ifBlank { "密码库" }}」以填充 $targetLabel"
+                    else -> "解锁「${databaseName.ifBlank { "密码库" }}」以继续自动填充"
+                },
+            )
+
+            if (databaseUri.isBlank()) {
+                HyperPrimaryButton(
+                    text = "关闭",
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                if (hasBiometricBound) {
+                    Button(
+                        onClick = onUnlockWithBiometric,
+                        enabled = !isUnlocking,
+                        colors = ButtonDefaults.buttonColorsPrimary(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (isUnlocking) {
+                            InfiniteProgressIndicator(
+                                color = colors.onPrimary,
+                                size = 18.dp,
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("正在解锁...", color = colors.onPrimary, fontWeight = FontWeight.Medium)
+                        } else {
+                            Glyph(PassIcons.Fingerprint, colors.onPrimary, size = 18.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("指纹验证解锁", color = colors.onPrimary, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
+
+                TextField(
+                    state = passwordState,
+                    label = "主密码",
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    outputTransformation = if (showPassword) null else OutputTransformation {
+                        if (length > 0) replace(0, length, "•".repeat(length))
+                    },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Done,
+                    ),
+                    onKeyboardAction = {
+                        val pwd = passwordState.text.toString()
+                        if (pwd.isNotEmpty() && !isUnlocking) onUnlockWithPassword(pwd)
+                    },
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { showPassword = !showPassword },
+                            minHeight = 36.dp,
+                            minWidth = 36.dp,
+                        ) {
+                            Glyph(
+                                if (showPassword) PassIcons.EyeOff else PassIcons.Eye,
+                                colors.onBackgroundVariant,
+                                size = 18.dp,
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                if (!errorMessage.isNullOrBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = errorMessage,
+                        fontSize = 13.sp,
+                        color = PassColors.Danger,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+
+                Spacer(Modifier.height(16.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    HyperSecondaryButton(
+                        text = "取消",
+                        onClick = onDismiss,
+                        enabled = !isUnlocking,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (hasBiometricBound) {
+                        HyperSecondaryButton(
+                            text = if (isUnlocking) "解锁中..." else "解锁",
+                            onClick = {
+                                val pwd = passwordState.text.toString()
+                                if (pwd.isNotEmpty()) onUnlockWithPassword(pwd)
+                            },
+                            enabled = passwordState.text.isNotEmpty() && !isUnlocking,
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        HyperPrimaryButton(
+                            text = if (isUnlocking) "解锁中..." else "解锁",
+                            onClick = {
+                                val pwd = passwordState.text.toString()
+                                if (pwd.isNotEmpty()) onUnlockWithPassword(pwd)
+                            },
+                            enabled = passwordState.text.isNotEmpty() && !isUnlocking,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AutofillPickerBottomSheet(
+    subtitle: String,
+    matched: List<VaultEntry>,
+    allEntries: List<VaultEntry>,
+    onSelect: (VaultEntry) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    val focusManager = LocalFocusManager.current
+    var query by remember { mutableStateOf("") }
+
+    val displayedEntries = remember(matched, allEntries, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) {
+            if (matched.isEmpty()) {
+                allEntries
+            } else {
+                val matchedIds = matched.mapTo(HashSet()) { it.id }
+                matched + allEntries.filter { it.id !in matchedIds }
+            }
+        } else {
+            allEntries.filter { e ->
+                e.title.lowercase().contains(q) ||
+                    e.username.lowercase().contains(q) ||
+                    e.url.lowercase().contains(q)
+            }
+        }
+    }
+
+    CredentialBottomSheetContainer(onDismiss = onDismiss) {
+        SheetBrandTopBar(onDismiss = onDismiss)
+        SheetHeroHeader(
+            icon = PassIcons.ShieldKey,
+            iconTint = colors.primary,
+            title = "选择要填充的账号",
+            subtitle = "$subtitle · ${displayedEntries.size} 项",
+        )
+
+        HyperSearchInput(
+            query = query,
+            onQueryChange = { query = it },
+            onSearch = { focusManager.clearFocus() },
+            label = "搜索账号、标题或网址",
+            modifier = Modifier.padding(bottom = 12.dp),
+        )
+
+        if (displayedEntries.isEmpty()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.defaultColors(color = colors.surfaceContainer),
+                insideMargin = PaddingValues(20.dp),
+            ) {
+                Text(
+                    text = "没有匹配的账号条目",
+                    style = MiuixTheme.textStyles.body2,
+                    color = colors.onBackgroundVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        } else {
+            val matchedIds = remember(matched) { matched.mapTo(HashSet()) { it.id } }
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp),
+                colors = CardDefaults.defaultColors(color = colors.surfaceContainer),
+            ) {
+                LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                    items(displayedEntries.size, key = { displayedEntries[it].id }) { index ->
+                        val entry = displayedEntries[index]
+                        val (title, sub) = AutofillPresentations.formatEntryLabels(entry)
+                        val isRecommended = query.isBlank() && entry.id in matchedIds
+                        BasicComponent(
+                            title = if (isRecommended) "$title · 推荐" else title,
+                            summary = sub.ifBlank { null },
+                            startAction = {
+                                EntryAvatar(
+                                    title = title,
+                                    isOtpOnly = entry.isStandaloneOtp,
+                                    hasPasskey = entry.hasPasskey,
+                                )
+                            },
+                            endActions = {
+                                Icon(
+                                    imageVector = MiuixIcons.Basic.ArrowRight,
+                                    contentDescription = null,
+                                    tint = colors.onSurfaceVariantActions,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
+                            onClick = { onSelect(entry) },
+                        )
+                        if (index != displayedEntries.lastIndex) {
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        HyperSecondaryButton(
+            text = "取消",
+            onClick = onDismiss,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }

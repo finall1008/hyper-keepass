@@ -4,37 +4,21 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.slideInVertically
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -48,9 +32,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
@@ -58,7 +40,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.CreatePasswordRequest
@@ -82,8 +63,6 @@ import androidx.credentials.provider.PasswordCredentialEntry
 import androidx.credentials.provider.PendingIntentHandler
 import androidx.credentials.provider.PublicKeyCredentialEntry
 import androidx.fragment.app.FragmentActivity
-import com.aritxonly.teak.common.chrome.TeakContinuousCornerShape
-import com.aritxonly.teak.common.chrome.TeakGrabberBar
 import dev.finall.hyperkeepass.HyperKeePassApp
 import dev.finall.hyperkeepass.ui.HyperKeePassTheme
 import dev.finall.hyperkeepass.ui.PassColors
@@ -106,13 +85,11 @@ import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
-import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.basic.ArrowRight
-import top.yukonga.miuix.kmp.icon.basic.Close
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.util.UUID
 
@@ -133,7 +110,7 @@ class PasskeyActivity : FragmentActivity() {
             var isUnlocking by remember { mutableStateOf(false) }
             var errorMsg by remember { mutableStateOf<String?>(null) }
 
-            HyperKeePassTheme(themeMode = prefs.themeMode) {
+            HyperKeePassTheme(themeMode = prefs.themeMode, transparentWindow = true) {
                 when (val vs = vaultState) {
                     VaultState.Locked -> {
                         val hasBio = remember(prefs.lastDatabaseUri) {
@@ -610,164 +587,6 @@ class PasskeyActivity : FragmentActivity() {
         const val ACTION_GET_PASSWORD = "dev.finall.hyperkeepass.ACTION_GET_PASSWORD"
         const val ACTION_UNLOCK_AND_GET = "dev.finall.hyperkeepass.ACTION_UNLOCK_AND_GET"
         const val EXTRA_ENTRY_ID = "extra_entry_id"
-    }
-}
-
-private val SheetTopShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-private val BadgeShape = TeakContinuousCornerShape(16.dp)
-
-@Composable
-private fun CredentialBottomSheetContainer(
-    onDismiss: () -> Unit,
-    allowDismiss: Boolean = true,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    BackHandler(enabled = allowDismiss, onBack = onDismiss)
-    val colors = MiuixTheme.colorScheme
-    var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { visible = true }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.42f))
-            .clickable(
-                enabled = allowDismiss,
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss,
-            )
-            .statusBarsPadding()
-            .imePadding(),
-        contentAlignment = Alignment.BottomCenter,
-    ) {
-        AnimatedVisibility(
-            visible = visible,
-            enter = slideInVertically(animationSpec = tween(220)) { it / 2 } + fadeIn(tween(180)),
-        ) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 560.dp)
-                    .padding(top = 24.dp)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    ),
-                shape = SheetTopShape,
-                color = colors.background,
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 20.dp)
-                        .padding(top = 10.dp, bottom = 20.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        TeakGrabberBar()
-                    }
-                    content()
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SheetBrandTopBar(
-    onDismiss: () -> Unit,
-    allowDismiss: Boolean = true,
-) {
-    val colors = MiuixTheme.colorScheme
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(colors.primary.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Glyph(PassIcons.ShieldKey, colors.primary, size = 16.dp)
-            }
-            Text(
-                text = "HyperPass",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.onSurfaceSecondary,
-            )
-        }
-        IconButton(
-            onClick = onDismiss,
-            enabled = allowDismiss,
-            minHeight = 36.dp,
-            minWidth = 36.dp,
-        ) {
-            Icon(
-                imageVector = MiuixIcons.Basic.Close,
-                contentDescription = "关闭",
-                tint = colors.onBackgroundVariant,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun SheetHeroHeader(
-    icon: ImageVector,
-    iconTint: Color,
-    title: String,
-    subtitle: String? = null,
-) {
-    val colors = MiuixTheme.colorScheme
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 4.dp, bottom = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(52.dp)
-                .clip(BadgeShape)
-                .background(iconTint.copy(alpha = 0.14f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Glyph(icon, iconTint, size = 26.dp)
-        }
-        Text(
-            text = title,
-            style = MiuixTheme.textStyles.title3,
-            fontWeight = FontWeight.SemiBold,
-            color = colors.onSurface,
-            textAlign = TextAlign.Center,
-        )
-        if (!subtitle.isNullOrBlank()) {
-            Text(
-                text = subtitle,
-                style = MiuixTheme.textStyles.body2,
-                color = colors.onBackgroundVariant,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
     }
 }
 
