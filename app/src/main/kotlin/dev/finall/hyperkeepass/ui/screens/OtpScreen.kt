@@ -68,10 +68,12 @@ fun OtpScreen(
         onBack = {},
         showBackButton = false,
         pageState = pageState,
-        topBarActions = {
+        topBarLeading = {
             TeakTopGlassButton(onClick = onScanOtp) {
                 Glyph(PassIcons.QrScan, colors.onSurface, size = 20.dp)
             }
+        },
+        topBarActions = {
             TeakTopGlassButton(onClick = onAddOtpOnly) {
                 Glyph(PassIcons.Plus, colors.onSurface, size = 21.dp)
             }

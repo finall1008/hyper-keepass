@@ -118,12 +118,14 @@ fun VaultScreen(
         onBack = {},
         showBackButton = false,
         pageState = pageState,
+        topBarLeading = {
+            TeakTopGlassButton(onClick = onLock) {
+                Glyph(PassIcons.Lock, colors.onSurface, size = 20.dp)
+            }
+        },
         topBarActions = {
             TeakTopGlassButton(onClick = onAddEntry) {
                 Glyph(PassIcons.Plus, colors.onSurface, size = 21.dp)
-            }
-            TeakTopGlassButton(onClick = onLock) {
-                Glyph(PassIcons.Lock, colors.onSurface, size = 20.dp)
             }
             TeakTopGlassButton(onClick = onOpenSettings) {
                 Glyph(PassIcons.Settings, colors.onSurface, size = 20.dp)

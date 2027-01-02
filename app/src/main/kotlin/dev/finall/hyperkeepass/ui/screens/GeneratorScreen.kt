@@ -82,10 +82,12 @@ fun GeneratorScreen(
         onBack = {},
         showBackButton = false,
         pageState = pageState,
-        topBarActions = {
+        topBarLeading = {
             TeakTopGlassButton(onClick = onLock) {
                 Glyph(PassIcons.Lock, colors.onSurface, size = 20.dp)
             }
+        },
+        topBarActions = {
             TeakTopGlassButton(onClick = onOpenSettings) {
                 Glyph(PassIcons.Settings, colors.onSurface, size = 20.dp)
             }
